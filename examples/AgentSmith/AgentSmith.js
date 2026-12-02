@@ -25,6 +25,17 @@ import { OpenAIClientSkill } from 'agent-smith/skills/beta/OpenAIClientSkill';
 import { OpenAiEmbeddingSkill } from 'agent-smith/skills/beta/OpenAiEmbeddingSkill';
 import { MatrixClient } from 'agent-smith/net/client/MatrixClient';
 import { JavaScriptSandboxSkill } from 'agent-smith/skills/beta/JavaScriptSandboxSkill';
+import { OpenAiImageVisionSkill } from 'agent-smith/skills/beta/OpenAiImageVisionSkill';
+import { MistralOcrSkill } from 'agent-smith/skills/beta/MistralOcrSkill';
+import { OpenAiImageSkill } from 'agent-smith/skills/beta/OpenAiImageSkill';
+import { OpenAiAudioTranscribeSkill } from 'agent-smith/skills/beta/OpenAiAudioTranscribeSkill';
+import { OpenAiChatCompletionSkill } from 'agent-smith/skills/beta/OpenAIChatCompletionSkill';
+import { StirlingPdfSkill } from 'agent-smith/skills/beta/StirlingPdfSkill';
+import { GenerateDocxSkill } from 'agent-smith/skills/beta/GenerateDocxSkill';
+import { ReadOfficeSkill } from 'agent-smith/skills/beta/ReadOfficeSkill';
+import { WebChatClient } from 'agent-smith/net/client/WebChatClient';
+import { WebChatInput } from 'agent-smith/inputs/WebChatInput';
+import { WebChatSkill } from 'agent-smith/skills/ext/WebChatSkill';
 import { DbManager } from '../../src/app/db/DbManager.js';
 
 const filename = fileURLToPath(import.meta.url);
@@ -121,6 +132,20 @@ export class AgentSmith extends Agent
       this.registerSkill(new ChromeSkill({ chromeInput }));
     }
 
+    const webChatApiUrl = String(env.SKILL_WEBCHAT_UPSTREAM_API_URL ?? '').trim();
+    if (webChatApiUrl && env.SKILL_WEBCHAT_LOGIN && env.SKILL_WEBCHAT_PASSWORD)
+    {
+      const webChatClient = new WebChatClient({
+        apiBaseUrl: webChatApiUrl,
+        login: env.SKILL_WEBCHAT_LOGIN,
+        password: env.SKILL_WEBCHAT_PASSWORD,
+        maxBodySizeBytes: Number(env.SKILL_WEBCHAT_MAX_BODY_SIZE_BYTES ?? (25 * 1024 * 1024)),
+      });
+
+      this.registerInput(new WebChatInput({ webChatClient }));
+      this.registerSkill(new WebChatSkill({ webChatClient }));
+    }
+
     /* Register MatrixSkill */
     this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true' }));
 
@@ -138,7 +163,58 @@ export class AgentSmith extends Agent
       model: env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small',
     }));
 
+    /* Register utility skills */
+    this.registerSkill(new HttpSkill(), { loadOnDemand: true });
+
+    this.registerSkill(new BraveSearchSkill({
+      apiKey: env.BRAVE_SEARCH_API_KEY,
+    }), { loadOnDemand: true });
+
+    this.registerSkill(new ZipSkill(), { loadOnDemand: true });
+
     this.registerSkill(new JavaScriptSandboxSkill({ sandboxJavascriptDirectory }), { loadOnDemand: true });
+
+    /* Register document skills */
+    this.registerSkill(new StirlingPdfSkill({ stirlingPdfUrl: env.STIRLING_PDF_SERVER_URL }), { loadOnDemand: true });
+
+    this.registerSkill(new GenerateDocxSkill(), { loadOnDemand: true });
+
+    this.registerSkill(new ReadOfficeSkill(), { loadOnDemand: true });
+
+    /* Register diagram and image skills */
+    this.registerSkill(new KrokiDiagramSkill({ endpoint: env.KROKI_SERVER_URL }), { loadOnDemand: true });
+
+    this.registerSkill(new OpenAiImageVisionSkill({
+      url: env.SKILL_VISION_OPENAI_URL,
+      apiKey: env.SKILL_VISION_OPENAI_KEY,
+      model: env.SKILL_VISION_OPENAI_MODEL,
+    }), { loadOnDemand: true });
+
+    this.registerSkill(new MistralOcrSkill({
+      url: env.SKILL_MISTRAL_OCR_URL,
+      apiKey: env.SKILL_MISTRAL_OCR_KEY,
+      model: env.SKILL_MISTRAL_OCR_MODEL ?? 'mistral-ocr-latest',
+    }), { loadOnDemand: true });
+
+    this.registerSkill(new OpenAiImageSkill({
+      url: env.SKILL_IMAGE_OPENAI_URL,
+      apiKey: env.SKILL_IMAGE_OPENAI_KEY,
+      model: env.SKILL_IMAGE_OPENAI_MODEL,
+    }), { loadOnDemand: true });
+
+    /* Register audio skills */
+    this.registerSkill(new OpenAiAudioTranscribeSkill({
+      url: env.SKILL_AUDIO_OPENAI_URL,
+      apiKey: env.SKILL_AUDIO_OPENAI_KEY,
+      model: env.SKILL_AUDIO_OPENAI_MODEL,
+    }), { loadOnDemand: true });
+
+    /* Register text delegation skill */
+    this.registerSkill(new OpenAiChatCompletionSkill({
+      url: env.SKILL_TEXT_OPENAI_URL ?? env.AGENT_OPENAI_URL,
+      apiKey: env.SKILL_TEXT_OPENAI_KEY ?? env.AGENT_OPENAI_KEY,
+      model: env.SKILL_TEXT_OPENAI_MODEL ?? env.AGENT_OPENAI_MODEL,
+    }), { loadOnDemand: true });
 
     this.registerSkill(new OpenAiEmbeddingSkill({
       url: env.SKILL_EMBEDDING_OPENAI_URL,
@@ -146,9 +222,48 @@ export class AgentSmith extends Agent
       model: env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small',
     }), { loadOnDemand: true });
 
-    /* Register TempFileManagerSkill */
-    // this.registerSkill(new TempFileManagerSkill());
+    /* Register OpenAIClientSkill */
+    const openAIClientSkill = new OpenAIClientSkill();
 
+    openAIClientSkill.registerServer('labo', {
+      description: 'LABO LiteLLM source.',
+      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_LABO,
+      url: env.OPEAN_AI_CHAT_SERVER_URL_LABO,
+    });
+
+    openAIClientSkill.registerServer('openai', {
+      description: 'OpenAI official source.',
+      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_OPENAI,
+      url: 'https://api.openai.com/',
+    });
+
+    openAIClientSkill.registerServer('lmstudio', {
+      description: 'Local LM Studio source.',
+      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_LMSTUDIO,
+      url: 'http://127.0.0.1:1234/',
+    });
+
+    openAIClientSkill.registerModel('labo', 'deepseek-v4-flash-mm', {
+      description: 'Fast model hosted on LABO LiteLLM.',
+      endpoints: ['chatCompletion'],
+    });
+
+    openAIClientSkill.registerModel('openai', 'gpt-5.4-mini', {
+      description: 'Balanced OpenAI model for general tasks.',
+      endpoints: ['chatCompletion', 'imageGenerate', 'imageEdit', 'audioTranscription'],
+    });
+
+    openAIClientSkill.registerModel('openai', env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small', {
+      description: 'OpenAI embedding model.',
+      endpoints: ['embedding'],
+    });
+
+    openAIClientSkill.registerModel('lmstudio', 'qwen3.5-4b', {
+      description: 'Local LM Studio model for offline or dev usage.',
+      endpoints: ['chatCompletion'],
+    });
+
+    this.registerSkill(openAIClientSkill, { loadOnDemand: true });
   }
 
   async start()
