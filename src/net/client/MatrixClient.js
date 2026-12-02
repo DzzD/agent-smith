@@ -7,7 +7,6 @@ import path from 'node:path';
 import {
   MatrixClient as MatrixSdkClient,
   MatrixAuth,
-  // AutojoinRoomsMixin,
   SimpleFsStorageProvider,
   RustSdkCryptoStorageProvider,
 } from 'matrix-bot-sdk';
@@ -32,6 +31,7 @@ export class MatrixClient
     this.storagePath = storagePath;
     this.client = null;
     this.typingStreams = new Map();
+    this.autoAcceptInvites = false;
   }
 
   createStorageProviders()
@@ -157,6 +157,8 @@ export class MatrixClient
 
     this.client.on('room.invite', async (roomId) =>
     {
+      if (this.autoAcceptInvites !== true) return;
+
       try
       {
         await this.client.joinRoom(roomId);

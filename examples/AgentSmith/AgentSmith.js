@@ -109,7 +109,7 @@ export class AgentSmith extends Agent
     this.registerInput(new MatrixInput({ matrixClient }));
 
     /* Register MatrixSkill */
-    this.registerSkill(new MatrixSkill({ matrixClient }));
+    this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true' }));
 
     this.registerSkill(new LazyLoadSkill());
 

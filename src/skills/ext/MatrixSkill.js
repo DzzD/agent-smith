@@ -23,10 +23,11 @@ export class MatrixSkill extends AgentSkill
     return true;
   }
 
-  constructor({ matrixClient })
+  constructor({ matrixClient, autoAcceptInvites = false })
   {
     super();
     this.matrixClient = matrixClient;
+    this.matrixClient.autoAcceptInvites = autoAcceptInvites;
 
     this.description = 'Provides functions to send text messages, notices, images, and files via Matrix.';
 
