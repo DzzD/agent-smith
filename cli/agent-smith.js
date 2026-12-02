@@ -9,6 +9,7 @@ import { AgentAddCommand } from './commands/agent/AgentAddCommand.js';
 import { AgentUpdateCommand } from './commands/agent/AgentUpdateCommand.js';
 import { MemoryReembedCommand } from './commands/memory/MemoryReembedCommand.js';
 import { EventReembedCommand } from './commands/event/EventReembedCommand.js';
+import { ChromeAccountCommand } from './commands/agent/ChromeAccountCommand.js';
 
 function printUsage()
 {
@@ -17,12 +18,17 @@ function printUsage()
   console.log('  agent-smith agent show --uid smith');
   console.log('  agent-smith agent add --uid smith --name "Agent Smith"');
   console.log('  agent-smith agent update --uid smith --name "New name"');
+  console.log('  agent-smith chrome-account <add|list|set-name|rotate-token|revoke> --agent <uid> [--login <login>] [--fullname <name>]');
   console.log('  agent-smith memory reembed [--from-model <model>]');
   console.log('  agent-smith event reembed [--from-model <model>] [--max-rpm <requests>] [--batch <size>]');
 }
 
 function resolveCommand(group, action)
 {
+  if (group === 'chrome-account')
+  {
+    return ['add', 'list', 'set-name', 'rotate-token', 'revoke'].includes(action) ? ChromeAccountCommand : null;
+  }
   if (group === 'event')
   {
     return { reembed: EventReembedCommand }[action] ?? null;
@@ -86,7 +92,7 @@ async function runCli(argv = process.argv.slice(2))
   try
   {
     database = configureDatabase();
-    await new Command().run(argv.slice(2));
+    await new Command().run(argv.slice(Command === ChromeAccountCommand ? 1 : 2));
   }
   catch (error)
   {
@@ -94,7 +100,9 @@ async function runCli(argv = process.argv.slice(2))
 
     if (code === '23505')
     {
-      console.error('Operation failed: duplicate agent uid.');
+      console.error(Command === ChromeAccountCommand
+        ? 'Operation failed: duplicate Chrome login for this agent.'
+        : 'Operation failed: duplicate agent uid.');
     }
     else if (String(error?.message ?? '').startsWith('missing_required_option:'))
     {

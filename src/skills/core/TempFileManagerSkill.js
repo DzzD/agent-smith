@@ -378,6 +378,7 @@ export class TempFileManagerSkill extends AgentSkill
     }
 
     collect(event.data);
+    collect(event.attachments);
 
     for (const tempFileName of tempFileNames)
     {
@@ -2028,7 +2029,8 @@ export class TempFileManagerSkill extends AgentSkill
       eventUuid: context.eventUuid ?? null,
     };
 
-    await this._saveFileRecord(file, streamId, context);
+    const stored = await this._saveFileRecord(file, streamId, context);
+    file.uuid = stored.uuid;
     return file;
   }
 

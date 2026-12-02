@@ -156,6 +156,7 @@ export class AgentEventManager
     await dbEvent.save(true);
     pushedEvent.uuid = dbEvent.uuid;
     pushedEvent.createdAt = dbEvent.createdAt;
+    pushedEvent.sequence = dbEvent.sequence == null ? null : String(dbEvent.sequence);
 
     return pushedEvent;
   }
@@ -408,6 +409,12 @@ export class AgentEventManager
           contentParts.push(`<![CDATA[${AgentUtils.escapeCdata(content)}]]>`);
         }
 
+        for (const attachment of Array.isArray(event.attachments) ? event.attachments : [])
+        {
+          contentParts.push(
+            `<file tempFileName="${AgentUtils.escapeXmlAttribute(attachment.tempFileName)}" fileName="${AgentUtils.escapeXmlAttribute(attachment.name)}" mimeType="${AgentUtils.escapeXmlAttribute(attachment.mimeType)}" size="${AgentUtils.escapeXmlAttribute(String(attachment.size))}" />`,
+          );
+        }
         contentParts.push(`</message>`);
 
         messages.push({

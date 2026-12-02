@@ -8,7 +8,33 @@
  */
 
 import { CoreAgentFile } from '../../../core/db/models/CoreAgentFile.js';
+import { AgentEvent } from './AgentEvent.js';
 
 export class AgentFile extends CoreAgentFile
 {
+  static async chromeAttachment(streamUuid, fileUuid)
+  {
+    const file = new AgentFile();
+    try
+    {
+      await file.search("stream_uuid = $1 AND uuid = $2 AND name LIKE 'chrome/attachments/%'", [streamUuid, fileUuid]);
+      if (!await file.next() || !file.eventUuid) return null;
+
+      const event = new AgentEvent();
+      try
+      {
+        const filter = "uuid = $1 AND stream_uuid = $2 AND type IN ('input_message', 'output_message')";
+        await event.search(filter, [file.eventUuid, streamUuid]);
+        return await event.next() ? { data: file.data, mimeType: file.mimeType } : null;
+      }
+      finally
+      {
+        event.close();
+      }
+    }
+    finally
+    {
+      file.close();
+    }
+  }
 }

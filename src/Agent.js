@@ -381,6 +381,7 @@ ${this.startContextPrompt}
 
         this.pendingStreams.delete(streamKey);
 
+        let taskFailed = false;
         try
         {
           await agentInput.startTask(streamId);
@@ -388,13 +389,14 @@ ${this.startContextPrompt}
         }
         catch (error)
         {
+          taskFailed = true;
           console.error(`[Agent] Task error [${streamId}]:`, error);
         }
         finally
         {
           try
           {
-            await agentInput.endTask(streamId);
+            await agentInput.endTask(streamId, { failed: taskFailed, hasPendingInput: this.pendingStreams.has(streamKey) });
           }
           catch (error)
           {

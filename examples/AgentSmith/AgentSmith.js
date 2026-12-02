@@ -9,6 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from 'agent-smith';
 import { MatrixInput } from 'agent-smith/inputs/MatrixInput';
+import { ChromeInput } from 'agent-smith/inputs/ChromeInput';
+import { ChromeSkill } from 'agent-smith/skills/ext/ChromeSkill';
 import { MatrixSkill } from 'agent-smith/skills/ext/MatrixSkill';
 import { HttpSkill } from 'agent-smith/skills/ext/HttpSkill';
 import { KrokiDiagramSkill } from 'agent-smith/skills/beta/KrokiDiagramSkill';
@@ -74,8 +76,8 @@ export class AgentSmith extends Agent
   {
     const env = process.env;
     super({
-      agentUid: 'smith',
-      name: 'Agent Smith',
+      agentUid: env.SMITH_AGENT_UID || 'smith',
+      name: env.SMITH_AGENT_NAME || 'Agent Smith',
       openAIUrl: env.AGENT_OPENAI_URL,
       openAIKey: env.AGENT_OPENAI_KEY,
       openAIModel: env.AGENT_OPENAI_MODEL,
@@ -107,6 +109,17 @@ export class AgentSmith extends Agent
 
 
     this.registerInput(new MatrixInput({ matrixClient }));
+
+    if (env.SMITH_CHROME_ENABLED === 'true' || env.SMITH_CHROME_TOKEN)
+    {
+      const chromeInput = new ChromeInput({
+        token: env.SMITH_CHROME_TOKEN,
+        listenHost: env.SMITH_CHROME_HOST || undefined,
+        listenPort: Number(env.SMITH_CHROME_PORT || 31749),
+      });
+      this.registerInput(chromeInput);
+      this.registerSkill(new ChromeSkill({ chromeInput }));
+    }
 
     /* Register MatrixSkill */
     this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true' }));
