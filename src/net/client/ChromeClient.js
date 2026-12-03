@@ -139,7 +139,7 @@ export class ChromeClient
     const authorization = request.headers.authorization ?? '';
     const token = /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1];
     let account;
-    if (token && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin)))
+    if (token && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin) || /^moz-extension:\/\/[a-z0-9-]+$/i.test(origin)))
     {
       if (AgentChromeUser.isValidLogin(login))
       {
