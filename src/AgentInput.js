@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
+import { AgentEventManager } from './AgentEventManager.js';
 import { AgentUtils } from './AgentUtils.js';
 
 export class AgentInput
@@ -85,7 +86,37 @@ export class AgentInput
       await tempFileManager.attachFilesToEvent(pushedEvent, { agentInput: this });
     }
 
+    if (pushedEvent.streamUuid && pushedEvent.type.startsWith('input_'))
+    {
+      const { streamUuid, ...snapshot } = pushedEvent;
+      try
+      {
+        await this.agent.triggerManager.observe(snapshot, streamUuid);
+      }
+      catch (error)
+      {
+        console.error(`[TriggerManager] Could not match triggers for event ${pushedEvent.uuid}:`, error);
+      }
+    }
+
     return pushedEvent;
+  }
+
+  async injectTriggerEvent({ id, description, sourceStreamId, sourceStreamUuid, wakeUp }, event)
+  {
+    // Persist directly: the snapshot must not reassign any of the watched event's attachments.
+    const notification = await this.agent.eventManager.push({
+      type: AgentEventManager.TRIGGER_EVENT_TYPE,
+      source: this.source,
+      streamId: sourceStreamId,
+      data: { triggerId: id, description, event: JSON.parse(JSON.stringify(event)) },
+    }, { existingStreamUuid: sourceStreamUuid });
+
+    // Same-stream input already schedules a turn once the input has finished handling it.
+    if (notification && wakeUp && (event.source !== this.source || event.streamId !== sourceStreamId))
+    {
+      this.agent.onInput({ agentInput: this, streamId: sourceStreamId });
+    }
   }
 
   async answer(streamId, message)

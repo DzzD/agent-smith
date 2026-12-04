@@ -149,6 +149,22 @@ test('persists and signals a message from Matrix without an active browser exten
   }
 });
 
+test('answers in an owned browser chat without an active request', async (t) =>
+{
+  const events = [];
+  const { input, streamId } = await startBrowserExtension(t, {
+    eventManager: { push: async event => ({ ...event, sequence: events.push(event) }) },
+    onInput: () => assert.fail('An outgoing message must not wake the agent.'),
+  });
+  await assert.rejects(input.answer(randomUUID(), 'Wrong chat'), /unavailable browser extension conversation/);
+  await input.answer(streamId, 'Trigger response');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].streamId, streamId);
+  assert.equal(events[0].type, 'output_message');
+  assert.equal(events[0].data, 'Trigger response');
+  assert.equal(events[0].parentMessageId, undefined);
+});
+
 test('bridges browser extension messages, attachments, replies and actions through account-scoped HTTP requests', async (t) =>
 {
   const events = [];

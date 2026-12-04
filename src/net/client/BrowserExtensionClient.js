@@ -581,7 +581,8 @@ export class BrowserExtensionClient
     const entry = this.#activeRequests.get(streamId);
     if (!entry || entry.done)
     {
-      throw new Error('browser extension request is unavailable.');
+      await this.sendMessage(streamId, () => publishReply(null));
+      return;
     }
     if (entry.replies.length >= 50)
     {

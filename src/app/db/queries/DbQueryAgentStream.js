@@ -12,6 +12,8 @@ export class DbQueryAgentStream extends DbQueryObject
         to_jsonb(stream) AS stream,
         agent.uid AS agent_uid,
         channel.uid AS channel_uid,
+        stream.uuid AS stream_uuid,
+        stream.agent_uuid AS agent_uuid,
         stream.stream_id AS stream_id
       FROM stream
       INNER JOIN agent ON agent.uuid = stream.agent_uuid
@@ -19,5 +21,26 @@ export class DbQueryAgentStream extends DbQueryObject
     `;
 
     this.addDbObject(AgentStream, 'stream', 'stream');
+  }
+
+  static async findByUuids(agentUuid, streamUuids)
+  {
+    const streams = new Map();
+    if (!streamUuids.length) return streams;
+
+    const query = new DbQueryAgentStream();
+    try
+    {
+      await query.search('agent_uuid = $1 AND stream_uuid = ANY($2::uuid[])', [agentUuid, streamUuids]);
+      while (await query.next())
+      {
+        streams.set(query.stream.uuid, { channel: query.getFieldValue('channel_uid'), streamId: query.stream.streamId });
+      }
+      return streams;
+    }
+    finally
+    {
+      query.close();
+    }
   }
 }

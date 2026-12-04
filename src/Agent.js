@@ -11,6 +11,8 @@ import { AgentContextSkill } from './AgentContextSkill.js';
 import { AgentHttpServer } from './app/server/AgentHttpServer.js';
 import { OpenAIChatCompletion } from './net/client/openai/OpenAIChatCompletion.js';
 import { LazyLoadSkill } from './skills/core/LazyLoadSkill.js';
+import { TriggerManager } from './TriggerManager.js';
+import { TriggerSkill } from './skills/ext/TriggerSkill.js';
 
 export class Agent
 {
@@ -88,6 +90,7 @@ export class Agent
     this.openAIStream = openAIStream;
     this.openAIClient = null;
     this.eventManager = null;
+    this.triggerManager = new TriggerManager(this);
     this.maxContextSize = Number(maxContextSize);
     if (!Number.isSafeInteger(this.maxContextSize) || this.maxContextSize <= 0)
     {
@@ -107,6 +110,7 @@ export class Agent
     this.registerSkill(new AgentControlSkill());
     this.registerSkill(new AgentContextSkill({ url: embeddingUrl, apiKey: embeddingKey, model: embeddingModel }));
     this.registerSkill(new LazyLoadSkill());
+    this.registerSkill(new TriggerSkill());
     this.inputs = [];
     this.pendingStreams = new Set();
     this.runningStreams = new Set();

@@ -15,6 +15,8 @@ import { DbQueryAgentStream } from './app/db/queries/DbQueryAgentStream.js';
 
 export class AgentEventManager
 {
+  static TRIGGER_EVENT_TYPE = 'trigger_event';
+
   constructor(agent)
   {
     if (!agent)
@@ -70,7 +72,7 @@ export class AgentEventManager
     }
   }
 
-  async push(event)
+  async push(event, { existingStreamUuid = null } = {})
   {
     if (!event?.streamId)
     {
@@ -101,13 +103,14 @@ export class AgentEventManager
       };
     }
 
-    const eventSizeBytes = AgentEventManager.measureEvent(pushedEvent);
     const eventMaxSize = this.agent.eventMaxSize;
 
     // Keep definitions inline so compression can deactivate a skill by removing its load result.
     const isSkillDefinition = pushedEvent.type === 'tool_result' && pushedEvent.data?.name?.split('.').at(-1) === 'agent_skill_load'
       && Array.isArray(pushedEvent.data.result?.tools);
-    if (!isSkillDefinition && eventMaxSize > 0 && eventSizeBytes > eventMaxSize)
+    const keepInline = isSkillDefinition || pushedEvent.type === AgentEventManager.TRIGGER_EVENT_TYPE;
+    const eventSizeBytes = keepInline ? 0 : AgentEventManager.measureEvent(pushedEvent);
+    if (eventMaxSize > 0 && eventSizeBytes > eventMaxSize)
     {
       console.warn(
         `[AgentEventManager] Large event truncated: streamId=${pushedEvent.streamId}, ` +
@@ -162,7 +165,9 @@ export class AgentEventManager
 
     const { type, source, streamId, createdAt, ...eventData } = pushedEvent;
     const channelUid = String(pushedEvent.channel ?? pushedEvent.source ?? '').trim();
-    const stream = await this.resolveStream(channelUid, pushedEvent.streamId);
+    const stream = await this.resolveStream(channelUid, pushedEvent.streamId, { create: existingStreamUuid === null });
+    if (!stream || (existingStreamUuid !== null && stream.uuid !== existingStreamUuid)) return null;
+
     const dbEvent = new AgentEvent();
     dbEvent.streamUuid = stream.uuid;
     dbEvent.type = type;
@@ -170,6 +175,7 @@ export class AgentEventManager
     dbEvent.active = true;
     await dbEvent.save(true);
     pushedEvent.uuid = dbEvent.uuid;
+    pushedEvent.streamUuid = stream.uuid;
     pushedEvent.createdAt = dbEvent.createdAt;
     pushedEvent.sequence = dbEvent.sequence == null ? null : String(dbEvent.sequence);
 
@@ -453,6 +459,21 @@ export class AgentEventManager
 
         consumedToolResultEvents.add(event);
         this.#appendToolResultMessage(messages, event);
+        continue;
+      }
+
+      if (type === AgentEventManager.TRIGGER_EVENT_TYPE)
+      {
+        const { triggerId, description, event: watchedEvent } = event.data;
+        messages.push({
+          role: 'user',
+          content: [
+            `<triggerEvent triggerId="${AgentUtils.escapeXmlAttribute(triggerId)}" eventId="${AgentUtils.escapeXmlAttribute(watchedEvent.uuid)}">`,
+            `  <description>${AgentUtils.escapeXmlText(description)}</description>`,
+            `  <event><![CDATA[${AgentUtils.escapeCdata(AgentUtils.stableStringify(watchedEvent))}]]></event>`,
+            '</triggerEvent>',
+          ].join('\n'),
+        });
         continue;
       }
 
