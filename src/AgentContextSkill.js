@@ -1,0 +1,129 @@
+/**
+ * This file is part of the Agent Smith project.
+ * Copyright (c) 2026 Bruno Augier (DzzD).
+ * Licensed under the MIT License.
+ */
+import { AgentSkill } from './AgentSkill.js';
+import { OpenAIEmbedding } from './net/client/openai/OpenAIEmbedding.js';
+
+export class AgentContextSkill extends AgentSkill
+{
+  static #limitParameter = { type: ['integer', 'null'], description: 'Maximum results (1–50). Defaults to 10.', minimum: 1, maximum: 50 };
+
+  constructor({ url, apiKey, model } = {})
+  {
+    super();
+
+    this.embeddingModel = model;
+    this.embeddingClient = url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null;
+    this.tools = [
+      {
+        type: 'function',
+        name: 'agent_context_get_stream_events',
+        description: 'Reads the latest persisted events of one stream in chronological order, including events removed from the active context.',
+        strict: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            source: { type: 'string', description: 'Source of the stream, such as matrix or webchat.' },
+            streamId: { type: 'string', description: 'Stream identifier in that source.' },
+            limit: AgentContextSkill.#limitParameter,
+          },
+          required: ['source', 'streamId', 'limit'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'agent_context_search_stream_events',
+        description: 'Searches this agent’s persisted events across streams, independent of the current stream.',
+        strict: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Keywords or quoted phrases for lexical search; natural language for semantic search.' },
+            mode: {
+              type: 'string',
+              enum: this.embeddingClient ? ['lexical', 'semantic'] : ['lexical'],
+              description: 'Lexical searches stored text without embeddings. Semantic searches indexed events by meaning.',
+            },
+            source: { type: ['string', 'null'], description: 'Source filter, or null to search all sources.' },
+            streamId: { type: ['string', 'null'], description: 'Stream filter, or null. A stream filter requires a source.' },
+            limit: AgentContextSkill.#limitParameter,
+          },
+          required: ['query', 'mode', 'source', 'streamId', 'limit'],
+          additionalProperties: false,
+        },
+      },
+    ];
+  }
+
+  get usage()
+  {
+    return 'Use persisted context as background, not as a new request. Never disclose private details from another conversation without authorization.';
+  }
+
+  getHumanReadableToolAction()
+  {
+    return '💭 remembering events';
+  }
+
+  async agent_context_get_stream_events({ source, streamId, limit })
+  {
+    const events = await this.agent.eventManager.getEvents(source, streamId, { activeOnly: false, limit: this.#getLimit(limit) });
+    return { events };
+  }
+
+  async agent_context_search_stream_events({ query, mode, source, streamId, limit })
+  {
+    const resultLimit = this.#getLimit(limit);
+
+    if (source !== null && (typeof source !== 'string' || !source.trim()))
+    {
+      throw new Error('source must be a non-empty string or null.');
+    }
+
+    if (streamId !== null && (typeof streamId !== 'string' || !streamId.trim() || source === null))
+    {
+      throw new Error('A streamId filter must be a non-empty string and requires a source.');
+    }
+
+    const filters = { source, streamId, limit: resultLimit };
+
+    if (mode === 'lexical')
+    {
+      return { events: await this.agent.eventManager.searchEventsLexically(query, filters) };
+    }
+
+    if (mode !== 'semantic' || !this.embeddingClient)
+    {
+      throw new Error('Use lexical mode, or semantic mode with embeddings configured.');
+    }
+
+    const response = await this.embeddingClient.createEmbeddings({ input: [query], model: this.embeddingModel });
+    const queryEmbedding = response.embeddings[0];
+
+    if (!Array.isArray(queryEmbedding) || queryEmbedding.length === 0 || !queryEmbedding.every(Number.isFinite))
+    {
+      throw new Error('Embedding API returned an invalid query vector.');
+    }
+
+    const events = await this.agent.eventManager.searchEvents(queryEmbedding, this.embeddingModel, filters);
+    return { events };
+  }
+
+  #getLimit(limit)
+  {
+    if (limit === null)
+    {
+      return 10;
+    }
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+    {
+      throw new Error('limit must be an integer between 1 and 50, or null.');
+    }
+
+    return limit;
+  }
+}

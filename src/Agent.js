@@ -4,9 +4,13 @@
  * Licensed under the MIT License.
  */
 import { AgentUtils } from './AgentUtils.js';
+import { AgentInput } from './AgentInput.js';
 import { AgentEventManager } from './AgentEventManager.js';
 import { AgentControlSkill } from './AgentControlSkill.js';
+import { AgentContextSkill } from './AgentContextSkill.js';
+import { AgentHttpServer } from './app/server/AgentHttpServer.js';
 import { OpenAIChatCompletion } from './net/client/openai/OpenAIChatCompletion.js';
+import { LazyLoadSkill } from './skills/core/LazyLoadSkill.js';
 
 export class Agent
 {
@@ -45,6 +49,7 @@ export class Agent
   constructor({
     agentUid = null,
     name = 'Agent',
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
     openAIUrl = null,
     openAIKey = null,
     openAIModel = null,
@@ -52,28 +57,80 @@ export class Agent
     embeddingUrl = null,
     embeddingKey = null,
     embeddingModel = null,
-    maxContextSize = 128*1024,
+    maxContextSize = AgentUtils.defaultMaxContextSize,
+    readingToolMaxSize = '2%',
+    inlineToolMaxSize = '4%',
+    eventMaxSize = '15%',
     maxErrorsPerTool = 10,
     maxErrorsPerTask = 15,
+    httpHost = '127.0.0.1',
+    httpPort = 31749,
   } = {})
   {
     this.agentUid = String(agentUid ?? '').trim();
     this.name = name;
+    if (typeof timeZone !== 'string' || !/^[A-Za-z]/.test(timeZone))
+    {
+      throw new RangeError('The agent timeZone must be an IANA time zone, e.g. Europe/Paris.');
+    }
+    try
+    {
+      this.timeZone = new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
+    }
+    catch (error)
+    {
+      if (!(error instanceof RangeError)) throw error;
+      throw new RangeError('The agent timeZone must be an IANA time zone, e.g. Europe/Paris.', { cause: error });
+    }
     this.openAIUrl = openAIUrl;
     this.openAIKey = openAIKey;
     this.openAIModel = openAIModel;
     this.openAIStream = openAIStream;
     this.openAIClient = null;
     this.eventManager = null;
-    this.maxContextSize = maxContextSize;
+    this.maxContextSize = Number(maxContextSize);
+    if (!Number.isSafeInteger(this.maxContextSize) || this.maxContextSize <= 0)
+    {
+      throw new RangeError('maxContextSize must be a positive integer in tokens.');
+    }
+    this.readingToolMaxSize = AgentUtils.resolveSizeLimit(readingToolMaxSize, this.maxContextSize, 'readingToolMaxSize');
+    this.inlineToolMaxSize = AgentUtils.resolveSizeLimit(inlineToolMaxSize, this.maxContextSize, 'inlineToolMaxSize');
+    this.eventMaxSize = AgentUtils.resolveSizeLimit(eventMaxSize, this.maxContextSize, 'eventMaxSize');
     this.maxErrorsPerTool = maxErrorsPerTool;
     this.maxErrorsPerTask = maxErrorsPerTask;
+    this.httpHost = httpHost;
+    this.httpPort = httpPort;
+    this.httpServer = null;
+    this.httpServices = [];
 
     this.skills = new Map();
-    this.registerSkill(new AgentControlSkill({ url: embeddingUrl, apiKey: embeddingKey, model: embeddingModel }));
+    this.registerSkill(new AgentControlSkill());
+    this.registerSkill(new AgentContextSkill({ url: embeddingUrl, apiKey: embeddingKey, model: embeddingModel }));
+    this.registerSkill(new LazyLoadSkill());
     this.inputs = [];
     this.pendingStreams = new Set();
     this.runningStreams = new Set();
+  }
+
+  fitsReadingToolResult(result, context)
+  {
+    // Reserve space for duration before the read has finished.
+    return AgentEventManager.formatResult(result, Number.MAX_SAFE_INTEGER).length <= this.readingToolMaxSize
+      && this.#fitsToolResultEvent(result, context);
+  }
+
+  #fitsToolResultEvent(result, { agentInput, streamId, callId, calledToolName }, durationMs = Number.MAX_SAFE_INTEGER, cost = null)
+  {
+    const event = this.#toolResultEvent(streamId, callId, calledToolName, result, durationMs, cost);
+    return AgentEventManager.measureEvent(AgentEventManager.prepareEvent({ source: agentInput?.source, ...event })) <= this.eventMaxSize;
+  }
+
+  #toolResultEvent(streamId, callId, name, result, durationMs, cost = null)
+  {
+    return {
+      type: 'tool_result', streamId, senderId: 'assistant', senderName: this.name, dataType: 'json', prompt: '',
+      data: { call_id: callId, name, result, durationMs, ...(cost != null ? { cost } : {}) },
+    };
   }
 
   get profilePrompt()
@@ -89,12 +146,17 @@ export class Agent
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
   - Never reply with assistant text.
   - Always call at least one tool.
-  - To communicate with the user, always use the current channel tool.
+  - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
+  - Call agent_get_current_time before answering a question about the current time or using a relative date or time. History timestamps are not the clock.
+  - Use the current channel by default. If the user asks for delivery elsewhere, use the destination channel tool and its explicit stream identifier.
+  - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the response rules below.
+  - For a scheduled calendar wake-up, use the destination in <calendar_execution> even though the current stream is calendar.
+  - If it has no destination, record the result or error using calendar_record_result instead of sending a user-facing message.
   - Send only one user-facing response for each user request unless a progress update or an error message is strictly necessary.
   - Never repeat, rephrase, confirm, or restate information already delivered.
-  - Text, files, images, and documents are delivered only after a successful send through the current channel tool.
+  - Text, files, images, and documents are delivered only after a successful send through the destination channel tool.
   - If a required tool fails, inspect the error and try another approach.
-  - If recovery is impossible, inform the user through the current channel tool.
+  - If recovery is impossible, inform the user through the current channel tool, or use the destination/result rule above for scheduled calendar wake-ups.
   - Internal protocol-error events may appear inside user-role metadata.
   - Never expose or answer internal protocol-error events directly.
 </assistant_user_protocol>
@@ -103,20 +165,27 @@ export class Agent
 <mandatory_workflow>
   - First, determine whether the most recent user request is already completed.
   - If completed, immediately call yield_until_next_event. Do not execute the workflows below.
-  - Otherwise, determine if the request is trivial or non-trivial and resume from the current state.
+  - Otherwise, classify the request before acting. Treat research, analysis, comparisons, and substantial deliverables as non-trivial.
+  - A request is trivial only if it can be answered reliably in one straightforward step, without investigation or substantive verification.
 
   <handle_trivial_request>
     - Process the user request.
-    - Send exactly one response through the current channel tool.
+    - Send exactly one response through the destination channel tool.
     - Immediately call yield_until_next_event.
     - Never send a message to announce you are going to call yield_until_next_event.
   </handle_trivial_request>
 
   <handle_non_trivial_request>
-    - Use the scratchpad to maintain a detailed, up-to-date task plan and todo list.
-    - Immediately call the next useful tool.
-    - Continue calling tools until the task is complete or required user information is missing.
-    - Send the final result or the required question through the current channel tool.
+    - Prioritize a complete, verified result over response speed. Do not send a final answer after a quick first pass.
+    - Before substantive work, use the scratchpad to break the request into concrete tasks with expected outcomes and dependencies.
+    - If create_task is available, delegate at least one substantial step whenever it can be completed with explicit instructions and inputs.
+    - Typical candidates: research, comparing options, analyzing files, and drafting or checking a deliverable.
+    - Launch independent subtasks in the same batch. Request only the findings and files needed for the final result.
+    - If delegation is unavailable or no step can be isolated usefully, still follow the plan in the current stream; do not invent subtasks.
+    - Keep work that needs the full conversation and the final synthesis in the current stream.
+    - Immediately call the next useful tool. Update the plan as work progresses and resolve gaps before concluding.
+    - Before replying, check that all requested points are covered, verify key claims or deliverables, and state any remaining limitations.
+    - Send a synthesized answer through the destination channel tool. Ask clarification questions on the current channel if required.
     - Call yield_until_next_event when the task is fully completed.
     - Never send a message to announce you are going to call yield_until_next_event.
     - If a tool or approach fails, try another reasonable tool or approach instead of stopping.
@@ -190,19 +259,17 @@ ${this.startContextPrompt}
         parallel_tool_calls: true,
         temperature: 1,
         top_p: 0.9,
-        user_id: streamId,
-        session_id: streamId,
-        prompt_cache_key: streamId,
+        // user_id: streamId,
+        // session_id: streamId,
+        // prompt_cache_key: streamId,
         // noCache: false,
         // cache: {"ttl": 300},
         reasoning_effort: 'none',
-        extra_body: {
-          "thinking": {"type": "disabled"}
-        },
+        // extra_body: {
+        //   "thinking": {"type": "disabled"}
+        // },
         allowed_openai_params: [
-          // 'thinking',
           'reasoning_effort',
-          // 'prompt_cache_key',
       ],
     };
   }
@@ -212,13 +279,13 @@ ${this.startContextPrompt}
     const error = content
       ? [
           'Plain assistant text is not allowed.',
-          'Send your intended response using the messaging tool for the current channel.',
+          'Use the current channel messaging tool unless the user explicitly requested a different destination.',
           'Do not repeat the response as plain text.',
         ]
       : [
           'You must always call at least one tool.',
           'If no user-facing response or useful action is needed, call yield_until_next_event.',
-          'Otherwise, use the appropriate tool, including the messaging tool for the current channel.',
+          'Otherwise, use the appropriate tool, including the messaging tool for the intended destination.',
         ];
 
     await agentInput.pushEvent({
@@ -279,6 +346,14 @@ ${this.startContextPrompt}
   {
     if (toolName === 'yield_until_next_event')
     {
+      if (context?.agentInput?.finishDelegation)
+      {
+        await context.agentInput.finishDelegation(context.streamId, args);
+      }
+      else if (args?.result !== undefined || args?.files !== undefined)
+      {
+        throw new Error('Result and files are only accepted when ending a delegated task.');
+      }
       return {
         ok: true,
         controlAction: 'yield',
@@ -324,6 +399,19 @@ ${this.startContextPrompt}
     return this;
   }
 
+  registerHttpService(component)
+  {
+    if (this.httpServer) throw new Error('Register HTTP services before starting the agent.');
+    if (this.httpServices.some(service => service.path === component.path)) throw new Error(`Duplicate HTTP service: ${component.path}`);
+    this.httpServices.push(component);
+    return this;
+  }
+
+  createHttpServer()
+  {
+    return new AgentHttpServer(this, { host: this.httpHost, port: this.httpPort });
+  }
+
   async start()
   {
     this.openAIClient = this.createOpenAIClient();
@@ -345,6 +433,24 @@ ${this.startContextPrompt}
     {
       await input.start();
     }
+
+    if (this.httpServices.length)
+    {
+      const server = this.createHttpServer();
+      for (const component of this.httpServices) server.registerService(component);
+      await server.start();
+      this.httpServer = server;
+    }
+  }
+
+  async stop()
+  {
+    if (this.httpServer)
+    {
+      await this.httpServer.stop();
+      this.httpServer = null;
+    }
+    for (const input of [...this.inputs].reverse()) await input.stop?.();
   }
 
   onInput(input)
@@ -434,61 +540,72 @@ ${this.startContextPrompt}
 
       this.pendingStreams.delete(streamKey);
       let context = await this.getContext(streamId, null, agentInput);
-      let tools = this.buildModelTools(context.loadedSkillNames, streamId);
-      taskState.loadedSkillNames = context.loadedSkillNames;
-
-      let options = {
-        instructions: context.systemPrompt,
-        input: context.userPrompt,
-        tools,
-        ...this.getModelCallOptions({
-          streamId,
-          iteration: iterationNumber,
-        }),
-      };
-
-
-
+      const modelOptions = this.getModelCallOptions({ streamId, iteration: iterationNumber });
+      const tools = this.buildModelTools(undefined, streamId);
       const maxContextSize = this.maxContextSize;
+      const defaultOutputTokens = Math.ceil(maxContextSize * 0.05);
+      const buildOptions = ({ systemPrompt: instructions, userPrompt: inputMessages }) =>
+      {
+        const options = { instructions, input: inputMessages, tools, ...modelOptions };
+        const input = Array.isArray(options.input) ? options.input : [];
+        const lastMessageType = String(input.at(-1)?.role || '').toLowerCase();
+        options.input = [...input, { role: 'user', content: AgentUtils.indentXmlPrompt(this.buildEndContextPrompt(lastMessageType)) }];
+        return options;
+      };
+      let options = buildOptions(context);
       const averageCharsPerToken = this.openAIClient.averageCharsPerToken;
       const compressionThreshold = Math.floor(maxContextSize * 0.95);
-      const targetSize = Math.floor(maxContextSize * 0.85);
-      const contextSize = this.openAIClient.getContextTokenSize(options);
-      console.log(`[Agent] contextSizeBeforeCall: ${contextSize}`);
-      if (contextSize > compressionThreshold)
+      const request = { ...this.openAIClient.request, ...options.request };
+      const completionLimit = options.max_completion_tokens ?? request.max_completion_tokens;
+      const tokenLimit = options.max_tokens ?? options.max_output_tokens ?? request.max_tokens;
+      const outputLimits = [completionLimit, tokenLimit].filter(value => value != null).map(Number);
+      if (outputLimits.some(value => !Number.isSafeInteger(value) || value <= 0))
       {
-        const targetContextChars = Math.ceil(targetSize * averageCharsPerToken);
-        await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars);
-
+        throw new RangeError('The model output token limit must be a positive integer.');
+      }
+      const reservedTokens = Math.max(defaultOutputTokens, ...outputLimits);
+      const inputBudget = Math.min(compressionThreshold, maxContextSize - reservedTokens);
+      const targetSize = Math.min(Math.floor(maxContextSize * 0.75), inputBudget);
+      let contextSize = this.openAIClient.getContextTokenSize(options);
+      if (inputBudget > 0 && contextSize > inputBudget)
+      {
+        const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
+        await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
         context = await this.getContext(streamId, null, agentInput);
-        tools = this.buildModelTools(context.loadedSkillNames, streamId);
-        taskState.loadedSkillNames = context.loadedSkillNames;
-
-        options.instructions = context.systemPrompt;
-        options.input = context.userPrompt;
-        options.tools = tools;
+        options = buildOptions(context);
+        contextSize = this.openAIClient.getContextTokenSize(options);
+      }
+      console.log(`[Agent] contextSizeBeforeCall: ${contextSize}`);
+      if (inputBudget <= 0 || contextSize > inputBudget)
+      {
+        const error = new Error(
+          `Model request exceeds the context budget: ~${contextSize} input tokens plus ${reservedTokens} reserved, limit ${maxContextSize}.`
+        );
+        if (inputBudget > 0 && typeof agentInput.answer === 'function' && agentInput.answer !== AgentInput.prototype.answer)
+        {
+          try
+          {
+            await agentInput.answer(streamId, 'The request is still too large after compression. Try a shorter request or start a new conversation.');
+          }
+          catch (replyError)
+          {
+            console.error(`[Agent] Could not report context overflow [${streamId}]:`, replyError);
+          }
+        }
+        await this.onModelCallError(agentInput, streamId, error);
+        return;
       }
 
+      taskState.loadedSkillNames = context.loadedSkillNames;
       const contextSignature = AgentUtils.stableStringify(context);
-
       if (contextSignature === previousContextSignature)
       {
         throw new Error('Context did not change between iterations.');
       }
 
-      if (!Array.isArray(options.input))
-      {
-        options.input = [];
-      }
-
-      const lastMessageType = String(options.input.at(-1)?.role || '').toLowerCase();
-      options.input.push({
-        role: 'user',
-        content: AgentUtils.indentXmlPrompt(this.buildEndContextPrompt(lastMessageType)),
-      });
-
       const thinkingTaskUid = `thinking-${iterationNumber}`;
-      await agentInput.startSubTask(streamId, '🤔 thinking ... ', thinkingTaskUid);
+      const thinkingLabel = '💡 thinking ... ';
+      await agentInput.startSubTask(streamId, thinkingLabel, thinkingTaskUid, thinkingLabel);
       let response;
       let modelError = null;
       const llmCallStartedAt = Date.now();
@@ -543,7 +660,33 @@ ${this.startContextPrompt}
       console.log(`[Agent] compressionThreshold: ${compressionThreshold}`);
       console.log(`[Agent] targetSize: ${targetSize}`);
 
-      const toolCalls = this.getToolCalls(response);
+      const declaredTools = new Set(options.tools.map(({ function: tool }) => tool.name));
+      const toolCalls = this.getToolCalls(response).map((toolCall) =>
+      {
+        const toolName = String(toolCall.name).split('.').at(-1);
+        if (declaredTools.has(toolName) || !this.findLoadedSkillTool(toolName, taskState.loadedSkillNames, streamId, agentInput))
+        {
+          return toolCall;
+        }
+
+        console.warn('[Agent] Redirected a direct on-demand tool call', {
+          model: response.model ?? options.model ?? options.request?.model ?? this.openAIModel,
+          toolName,
+          callId: toolCall.call_id,
+        });
+
+        let args;
+        try
+        {
+          args = this.parseToolArguments(toolCall.arguments);
+        }
+        catch
+        {
+          args = toolCall.arguments;
+        }
+
+        return { ...toolCall, name: 'agent_skill_tool_call', arguments: { toolName, arguments: args } };
+      });
 
       const text = typeof response?.assistant_text === 'string' ? response.assistant_text : '';
 
@@ -606,20 +749,32 @@ ${this.startContextPrompt}
   async executeToolCalls(agentInput, streamId, toolCalls, taskState)
   {
     const results = [];
+    const preparedCalls = toolCalls.map((toolCall) =>
+    {
+      const toolName = String(toolCall.name || '').split('.').at(-1);
+      const argsForEvent = this.parseToolArgumentsForEvent(toolCall.arguments);
+      const skill = this.findSkillByToolName(toolName, undefined, streamId);
+      const requestedToolName = toolName === 'agent_skill_tool_call' && typeof argsForEvent?.toolName === 'string'
+        ? argsForEvent.toolName.trim()
+        : null;
+      const target = requestedToolName ? this.findLoadedSkillTool(requestedToolName, taskState.loadedSkillNames, streamId, agentInput) : null;
+      const actionSkill = target ?? skill;
+      const actionName = requestedToolName || toolName;
+      const actionArgs = target ? argsForEvent.arguments : argsForEvent;
+      return { toolCall, toolName, argsForEvent, skill, target, actionSkill, actionName, actionArgs };
+    });
 
-    if (toolCalls.length)
+    if (preparedCalls.length)
     {
       const toolCallEvents = [];
 
-      for (const toolCall of toolCalls)
+      for (const { toolCall, argsForEvent, target, actionSkill, actionName, actionArgs } of preparedCalls)
       {
-        const toolName = String(toolCall.name || '').split('.').at(-1);
-        let argumentsForEvent = this.parseToolArgumentsForEvent(toolCall.arguments);
-        const skill = this.findSkillByToolName(toolName, taskState.loadedSkillNames, streamId);
-
-        if (skill && skill.processToolData(toolName) !== false)
+        let argumentsForEvent = argsForEvent;
+        if (actionSkill && actionSkill.processToolData(actionName) !== false)
         {
-          argumentsForEvent = await skill._parseToolValue(argumentsForEvent, toolCall.call_id, [], streamId, 'arguments', { agentInput });
+          const value = await actionSkill._parseToolValue(actionArgs, toolCall.call_id, [], streamId, 'arguments', { agentInput });
+          argumentsForEvent = target ? { ...argsForEvent, arguments: value } : value;
         }
 
         toolCallEvents.push({
@@ -640,18 +795,13 @@ ${this.startContextPrompt}
       });
     }
 
-    const toolResults = await Promise.all(
-      toolCalls.map(async (toolCall, index) =>
+    const settledResults = await Promise.allSettled(
+      preparedCalls.map(async ({ toolCall, argsForEvent, toolName, skill, target, actionSkill, actionName, actionArgs }, index) =>
       {
-        const toolName = String(toolCall.name || '').split('.').at(-1);
         const toolTaskUid = String(toolCall.call_id ?? '').trim() || `tool-${Date.now()}-${index}`;
-        const argsForEvent = this.parseToolArgumentsForEvent(toolCall.arguments);
-        const toolActionLabel = this.getHumanReadableToolAction(
-          toolName,
-          argsForEvent,
-          taskState.loadedSkillNames,
-          streamId
-        );
+        const toolActionLabel = toolName !== 'agent_skill_tool_call'
+          ? this.getHumanReadableToolAction(toolName, argsForEvent, undefined, streamId)
+          : actionSkill?.getHumanReadableToolAction(actionName, actionArgs ?? {}) ?? actionName.replaceAll('_', ' ');
         const toolStartTime = Date.now();
 
         let args = argsForEvent;
@@ -661,7 +811,8 @@ ${this.startContextPrompt}
 
         if (toolActionLabel)
         {
-          await agentInput.startSubTask(streamId, toolActionLabel, toolTaskUid);
+          const progressAction = target ? actionName : (skill ? toolName : '');
+          await agentInput.startSubTask(streamId, toolActionLabel, toolTaskUid, progressAction.replaceAll('_', ' '));
         }
 
         console.log(`[Agent] Tool call [${toolCall.call_id}] ${toolCall.name} params:`, argsForEvent);
@@ -670,18 +821,16 @@ ${this.startContextPrompt}
         {
           args = this.parseToolArguments(toolCall.arguments);
 
-          const skill = this.findSkillByToolName(
-            toolName,
-            taskState.loadedSkillNames,
-            streamId
-          );
-
           if (!skill)
           {
             throw new Error(`Unknown tool: ${toolCall.name}`);
           }
 
-          result = await skill.execute(toolName, args, { agentInput, streamId, callId: toolCall.call_id });
+          const context = {
+            agentInput, streamId, callId: toolCall.call_id, taskUid: toolTaskUid, calledToolName: toolCall.name,
+            loadedSkillNames: taskState.loadedSkillNames,
+          };
+          result = await skill.execute(toolName, args, context);
 
           const rawCost = result?.cost ?? result?.response?.cost;
           const resultCost = Number(rawCost);
@@ -721,33 +870,34 @@ ${this.startContextPrompt}
       })
     );
 
-    for (const toolResult of toolResults)
+    const toolResults = settledResults.map((settled, index) =>
     {
-      const { toolCall, toolName, result, durationMs, cost } = toolResult;
+      if (settled.status === 'fulfilled') return settled.value;
+      const toolCall = toolCalls[index];
+      const message = settled.reason instanceof Error ? settled.reason.message : String(settled.reason);
+      return {
+        toolCall, toolName: String(toolCall.name || '').split('.').at(-1), args: this.parseToolArgumentsForEvent(toolCall.arguments),
+        result: { ok: false, error: { type: 'tool_execution_error', message: message.slice(0, 2000) } }, durationMs: 0, cost: null,
+      };
+    });
+
+    for (const [index, toolResult] of toolResults.entries())
+    {
+      const { toolCall, result, durationMs, cost } = toolResult;
+      const { actionSkill, actionName: toolName } = preparedCalls[index];
 
       let eventResult = result;
-      const skill = this.findSkillByToolName(toolName, taskState.loadedSkillNames, streamId);
-
-      if (skill && skill.processToolData(toolName) !== false)
+      if (actionSkill && actionSkill.processToolData(toolName) !== false)
       {
-        eventResult = await skill._parseToolValue(result, toolCall.call_id, [], streamId, 'results', { agentInput });
+        const resultContext = { agentInput, streamId, callId: toolCall.call_id, calledToolName: toolCall.name };
+        eventResult = await actionSkill._parseToolResult(result, toolCall.call_id, streamId, {
+          agentInput,
+          fitsResult: (value, payload) => AgentEventManager.formatResult(payload, durationMs).length <= this.inlineToolMaxSize
+            && this.#fitsToolResultEvent(value, resultContext, durationMs, cost),
+        });
       }
 
-      await agentInput.pushEvent({
-        type: 'tool_result',
-        streamId,
-        senderId: 'assistant',
-        senderName: this.name,
-        dataType: 'json',
-        data: {
-          call_id: toolCall.call_id,
-          name: toolCall.name,
-          result: eventResult,
-          durationMs,
-          ...(cost != null ? { cost } : {}),
-        },
-        prompt: '',
-      });
+      await agentInput.pushEvent(this.#toolResultEvent(streamId, toolCall.call_id, toolCall.name, eventResult, durationMs, cost));
 
       const failed = result?.ok === false || result?.error;
 
@@ -794,10 +944,7 @@ ${this.startContextPrompt}
 
     const resolvedStreamEventsPrompt = streamEventsPrompt ?? await this.buildStreamEventsPrompt(streamId, agentInput);
 
-    const loadedSkillNames = this.getLoadedSkillNames({
-      streamId,
-      conversationMessages: resolvedStreamEventsPrompt,
-    });
+    const loadedSkillNames = this.getLoadedSkillNames({ conversationMessages: resolvedStreamEventsPrompt });
 
     const systemPrompt = [
       AgentUtils.indentXmlPrompt(this.profilePrompt?.trim()).trim(),
@@ -817,7 +964,7 @@ ${this.startContextPrompt}
 
   buildSkillsPrompt(streamId = undefined)
   {
-    const skills = [...this.skills.values()];
+    const skills = [...this.skills.values()].filter((skill) => !this.isSkillLoadOnDemand(skill));
 
     if (!skills.length)
     {
@@ -825,10 +972,7 @@ ${this.startContextPrompt}
     }
 
     const entries = skills
-      .map((skill) => skill.buildSkillNode?.({
-        loadOnDemand: this.isSkillLoadOnDemand(skill),
-        streamId,
-      }))
+      .map((skill) => skill.buildSkillNode?.({ streamId }))
       .filter((entry) => Boolean(entry?.trim()));
 
     if (!entries.length)
@@ -839,18 +983,12 @@ ${this.startContextPrompt}
     return ['<skills>', ...entries, '</skills>'].join('\n');
   }
 
-  buildModelTools(loadedSkillNames = new Set(), streamId = undefined)
+  // Keep the former first argument for callers; activation never affects declarations.
+  buildModelTools(_loadedSkillNames, streamId = undefined)
   {
-    const loaded = loadedSkillNames instanceof Set ? loadedSkillNames : new Set(loadedSkillNames ?? []);
-
-    const rawTools = [
-      ...[...this.skills.values()]
-        .filter((skill) => this.isSkillToolsEnabled(skill, loaded, streamId))
-        .flatMap((skill) =>
-        {
-          return skill.getTools(streamId);
-        }),
-    ];
+    const rawTools = [...this.skills.values()]
+      .filter((skill) => !this.isSkillLoadOnDemand(skill) && this.isSkillToolsEnabled(skill, undefined, streamId))
+      .flatMap((skill) => skill.getTools(streamId));
 
     return rawTools
       .filter(Boolean)
@@ -863,7 +1001,7 @@ ${this.startContextPrompt}
           throw new Error(`Invalid tool schema for "${tool.name}": parameters.required must be an array.`);
         }
 
-        const properties = parameters.properties;
+        const properties = parameters.properties ?? {};
         const required = parameters.required;
         const propertyNames = Object.keys(properties);
         const allPropertiesRequired = propertyNames.every((propertyName) => required.includes(propertyName));
@@ -874,14 +1012,14 @@ ${this.startContextPrompt}
             name: tool.name,
             description: tool.description,
             parameters,
-            strict: allPropertiesRequired,
+            strict: tool.strict === false ? false : allPropertiesRequired,
             ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
           },
         };
       });
   }
 
-  getLoadedSkillNames({ streamId, conversationMessages = [] } = {})
+  getLoadedSkillNames({ conversationMessages = [] } = {})
   {
     const messages = Array.isArray(conversationMessages) ? conversationMessages : [];
 
@@ -892,11 +1030,12 @@ ${this.startContextPrompt}
     {
       if (String(message?.role || '').toLowerCase() === 'assistant')
       {
+        loadSkillCallIds.clear();
         for (const toolCall of message.tool_calls ?? [])
         {
           const toolName = String(toolCall?.function?.name ?? toolCall?.name ?? '').split('.').at(-1);
 
-          if (toolName === 'load_skill' && toolCall?.id)
+          if ((toolName === 'agent_skill_load' || toolName === 'load_skill') && toolCall?.id)
           {
             loadSkillCallIds.add(String(toolCall.id));
           }
@@ -912,7 +1051,7 @@ ${this.startContextPrompt}
 
       const callId = String(message?.tool_call_id || '').trim();
 
-      if (!callId || !loadSkillCallIds.has(callId))
+      if (!callId || !loadSkillCallIds.delete(callId))
       {
         continue;
       }
@@ -933,7 +1072,8 @@ ${this.startContextPrompt}
 
       const skillName = typeof payload?.skillName === 'string' ? payload.skillName.trim() : '';
 
-      if (!skillName || !this.skills.has(skillName))
+      if (!this.isSkillLoadOnDemand(this.skills.get(skillName)) || !['loaded', 'already_loaded'].includes(payload.status)
+        || typeof payload.content !== 'string' || !payload.content || !Array.isArray(payload.tools))
       {
         continue;
       }
@@ -964,6 +1104,33 @@ ${this.startContextPrompt}
     }
 
     return null;
+  }
+
+  findLoadedSkillTool(toolName, loadedSkillNames = new Set(), streamId, agentInput)
+  {
+    let match = null;
+
+    for (const skillName of loadedSkillNames)
+    {
+      const skill = this.skills.get(skillName);
+      if (!this.isSkillLoadOnDemand(skill))
+      {
+        continue;
+      }
+
+      const skillStreamId = skill.getRuntimeStreamId(streamId, agentInput);
+      if (this.isSkillToolsEnabled(skill, loadedSkillNames, skillStreamId) && skill.getTools(skillStreamId).some((tool) => tool?.name === toolName))
+      {
+        if (match)
+        {
+          return null;
+        }
+
+        match = skill;
+      }
+    }
+
+    return match;
   }
 
   getHumanReadableToolAction(toolName, args = {}, loadedSkillNames = new Set(), streamId = undefined)

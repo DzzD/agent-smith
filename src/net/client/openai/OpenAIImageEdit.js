@@ -4,7 +4,7 @@
  * Licensed under the MIT License.
  */
 import { OpenAIClient } from './OpenAIClient.js';
-import { getGptImage2Cost } from './OpenAIImageCost.js';
+import { OpenAIImageCost } from './OpenAIImageCost.js';
 
 export class OpenAIImageEdit extends OpenAIClient
 {
@@ -132,7 +132,7 @@ export class OpenAIImageEdit extends OpenAIClient
       endpointUrl,
       payload,
       imageBuffer: Buffer.from(b64, 'base64'),
-      cost: getGptImage2Cost(payload.usage),
+      cost: OpenAIImageCost.getGptImage2Cost(payload.usage),
     };
   }
 }

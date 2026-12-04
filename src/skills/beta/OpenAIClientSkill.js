@@ -15,20 +15,20 @@ import { OpenAIAudioSpeech } from '../../net/client/openai/OpenAIAudioSpeech.js'
 import { OpenAITranscribe } from '../../net/client/openai/OpenAITranscribe.js';
 import { OpenAIEmbedding } from '../../net/client/openai/OpenAIEmbedding.js';
 
-const OPEN_AI_ENDPOINTS = {
-  chatCompletion: 'chatCompletion',
-  response: 'response',
-  imageGenerate: 'imageGenerate',
-  imageEdit: 'imageEdit',
-  audioSpeech: 'audioSpeech',
-  audioTranscription: 'audioTranscription',
-  embedding: 'embedding',
-};
-
-const OPEN_AI_ENDPOINT_NAMES = Object.values(OPEN_AI_ENDPOINTS);
-
 export class OpenAIClientSkill extends AgentSkill
 {
+  static #OPEN_AI_ENDPOINTS = {
+    chatCompletion: 'chatCompletion',
+    response: 'response',
+    imageGenerate: 'imageGenerate',
+    imageEdit: 'imageEdit',
+    audioSpeech: 'audioSpeech',
+    audioTranscription: 'audioTranscription',
+    embedding: 'embedding',
+  };
+
+  static #OPEN_AI_ENDPOINT_NAMES = Object.values(OpenAIClientSkill.#OPEN_AI_ENDPOINTS);
+
   constructor()
   {
     super();
@@ -111,7 +111,7 @@ Supports multiple servers with per-server and per-model configuration.`
               type: ['array', 'null'],
               items: {
                 type: 'string',
-                enum: OPEN_AI_ENDPOINT_NAMES,
+                enum: OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES,
               },
               description: 'Optional list of enabled endpoints for this model.',
             },
@@ -152,7 +152,7 @@ Supports multiple servers with per-server and per-model configuration.`
               type: ['array', 'null'],
               items: {
                 type: 'string',
-                enum: OPEN_AI_ENDPOINT_NAMES,
+                enum: OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES,
               },
               description: 'Optional endpoint list assigned to loaded models.',
             },
@@ -194,7 +194,7 @@ Supports multiple servers with per-server and per-model configuration.`
             },
             endpoint: {
               type: ['string', 'null'],
-              enum: [...OPEN_AI_ENDPOINT_NAMES, null],
+              enum: [...OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES, null],
               description: 'Optional endpoint filter.',
             },
           },
@@ -782,13 +782,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.chatCompletion, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.chatCompletion,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion,
       args.request
     );
 
@@ -854,21 +854,21 @@ Supports multiple servers with per-server and per-model configuration.`
     const resolvedTimeoutMs = this._resolveRequestTimeoutMs(args.timeoutMs);
     const response = await this._runWithTimeoutHandling(
       () => chatCompletionClient.generate(options),
-      OPEN_AI_ENDPOINTS.chatCompletion,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion,
       resolvedTimeoutMs
     );
     const text = response?.assistant_text ?? response?.choices?.[0]?.message?.content ?? '';
 
     const result = {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.chatCompletion,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.chatCompletion] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.chatCompletion] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload,
@@ -900,13 +900,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.response, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.response,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response,
       args.request
     );
     const responseClient = this._createClient(this.responseFactory, {
@@ -923,20 +923,20 @@ Supports multiple servers with per-server and per-model configuration.`
         instructions: args.instructions,
         signal: this._createRequestTimeoutSignal(args.timeoutMs),
       }),
-      OPEN_AI_ENDPOINTS.response,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response,
       resolvedTimeoutMs
     );
     const text = response.outputText;
     const result = {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.response,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.response] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.response] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
       },
@@ -1005,13 +1005,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.embedding, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.embedding,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding,
       args.request
     );
 
@@ -1046,13 +1046,13 @@ Supports multiple servers with per-server and per-model configuration.`
         ...requestPayload,
         signal: AbortSignal.timeout(resolvedTimeoutMs),
       }),
-      OPEN_AI_ENDPOINTS.embedding,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding,
       resolvedTimeoutMs
     );
 
     return {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.embedding,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
@@ -1061,8 +1061,8 @@ Supports multiple servers with per-server and per-model configuration.`
       ...(response.cost != null ? { cost: response.cost } : {}),
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.embedding] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.embedding] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload,
@@ -1075,13 +1075,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.imageGenerate, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.imageGenerate,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate,
       args.request
     );
 
@@ -1108,7 +1108,7 @@ Supports multiple servers with per-server and per-model configuration.`
         ...requestPayload,
         signal: requestSignal,
       }),
-      OPEN_AI_ENDPOINTS.imageGenerate,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate,
       resolvedTimeoutMs
     );
     const imageBuffer = response.imageBuffer;
@@ -1117,7 +1117,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
     return {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.imageGenerate,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
@@ -1126,8 +1126,8 @@ Supports multiple servers with per-server and per-model configuration.`
       size: imageBuffer.length,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.imageGenerate] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.imageGenerate] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload,
@@ -1140,13 +1140,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.imageEdit, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.imageEdit,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit,
       args.request
     );
 
@@ -1244,7 +1244,7 @@ Supports multiple servers with per-server and per-model configuration.`
         ...requestPayload,
         signal: requestSignal,
       }),
-      OPEN_AI_ENDPOINTS.imageEdit,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit,
       resolvedTimeoutMs
     );
     const imageBuffer = response.imageBuffer;
@@ -1253,7 +1253,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
     return {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.imageEdit,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
@@ -1262,8 +1262,8 @@ Supports multiple servers with per-server and per-model configuration.`
       size: imageBuffer.length,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.imageEdit] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.imageEdit] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload,
@@ -1285,13 +1285,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.audioSpeech, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.audioSpeech,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech,
       args.request
     );
 
@@ -1343,7 +1343,7 @@ Supports multiple servers with per-server and per-model configuration.`
         ...requestPayload,
         signal: requestSignal,
       }),
-      OPEN_AI_ENDPOINTS.audioSpeech,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech,
       resolvedTimeoutMs
     );
     const audioBuffer = response.audioBuffer;
@@ -1353,7 +1353,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
     return {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.audioSpeech,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
@@ -1363,8 +1363,8 @@ Supports multiple servers with per-server and per-model configuration.`
       size: audioBuffer.length,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.audioSpeech] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.audioSpeech] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload,
@@ -1377,13 +1377,13 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const streamId = this._resolveStreamId(context.streamId);
     const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
-    this._assertModelSupportsEndpoint(modelConfig, OPEN_AI_ENDPOINTS.audioTranscription, args.model);
+    this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription, args.model);
 
     const serverConfig = this._getServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
-      OPEN_AI_ENDPOINTS.audioTranscription,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription,
       args.request
     );
 
@@ -1421,22 +1421,22 @@ Supports multiple servers with per-server and per-model configuration.`
         ...requestPayload,
         signal: requestSignal,
       }),
-      OPEN_AI_ENDPOINTS.audioTranscription,
+      OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription,
       resolvedTimeoutMs
     );
     const text = response?.payload?.text?.trim?.() ?? '';
 
     return {
       success: true,
-      endpoint: OPEN_AI_ENDPOINTS.audioTranscription,
+      endpoint: OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription,
       model: args.model,
       modelId: modelConfig.modelId,
       server: modelConfig.server,
       tempFileName: args.tempFileName,
       request: {
         apiBaseUrl: serverConfig.url,
-        inheritedServer: serverConfig.config?.[OPEN_AI_ENDPOINTS.audioTranscription] ?? null,
-        inheritedModel: modelConfig.config?.[OPEN_AI_ENDPOINTS.audioTranscription] ?? null,
+        inheritedServer: serverConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription] ?? null,
+        inheritedModel: modelConfig.config?.[OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription] ?? null,
         requestOverrides: args.request ?? null,
         requestEffective: endpointRequest,
         requestPayload: {
@@ -1477,7 +1477,7 @@ Supports multiple servers with per-server and per-model configuration.`
     const chatCompletionOnly = config.chatCompletionOnly !== false;
     const defaultEndpoints = Array.isArray(config.endpoints) && config.endpoints.length
       ? config.endpoints
-      : [OPEN_AI_ENDPOINTS.chatCompletion];
+      : [OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion];
 
     const registered = [];
     const skipped = [];
@@ -1661,7 +1661,7 @@ Supports multiple servers with per-server and per-model configuration.`
             return `${this.server}-${this.modelId}`;
           },
           description: modelConfig.description ?? null,
-          endpoints: [...(modelConfig.endpoints ?? [OPEN_AI_ENDPOINTS.chatCompletion])],
+          endpoints: [...(modelConfig.endpoints ?? [OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion])],
           config: this._normalizeEndpointConfig(modelConfig.config),
         });
       }
@@ -1820,7 +1820,7 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const normalizedEndpoint = AgentUtils.normalizeRequiredString(endpoint, argName);
 
-    if (!OPEN_AI_ENDPOINT_NAMES.includes(normalizedEndpoint))
+    if (!OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES.includes(normalizedEndpoint))
     {
       throw new Error(`Unknown endpoint "${normalizedEndpoint}".`);
     }
@@ -1832,7 +1832,7 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     if (!Array.isArray(endpoints) || !endpoints.length)
     {
-      return [...OPEN_AI_ENDPOINT_NAMES];
+      return [...OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES];
     }
 
     const normalizedEndpoints = [];
@@ -1858,7 +1858,7 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const normalizedConfig = {};
 
-    for (const endpointName of OPEN_AI_ENDPOINT_NAMES)
+    for (const endpointName of OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES)
     {
       normalizedConfig[endpointName] = {};
     }
@@ -1870,7 +1870,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
     for (const [endpointName, endpointConfig] of Object.entries(config))
     {
-      if (!OPEN_AI_ENDPOINT_NAMES.includes(endpointName))
+      if (!OpenAIClientSkill.#OPEN_AI_ENDPOINT_NAMES.includes(endpointName))
       {
         continue;
       }

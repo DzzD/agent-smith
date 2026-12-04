@@ -28,6 +28,12 @@ export class WhatsAppSkill extends AgentSkill
     this.tools = [
       {
         type: 'function',
+        name: 'whatsapp_list_stream_users',
+        description: 'Returns the recipient of the current direct WhatsApp conversation. Group member discovery is unsupported.',
+        parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      },
+      {
+        type: 'function',
         name: 'send_whatsapp_message',
         allowRepeat: true,
         description: 'Send a plain text message to a WhatsApp recipient.',
@@ -97,6 +103,16 @@ export class WhatsAppSkill extends AgentSkill
     }
 
     return `${toolNameReadable} ${toolArgsReadable}`;
+  }
+
+  async whatsapp_list_stream_users(args, context)
+  {
+    if (context.agentInput?.source !== 'whatsapp' || !context.streamId)
+    {
+      throw new Error('WhatsApp user listing is only available for the current direct WhatsApp conversation.');
+    }
+
+    return { users: [{ userId: context.streamId }] };
   }
 
   async send_whatsapp_message(args = {}, context = {})

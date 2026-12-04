@@ -1,96 +1,55 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createServer } from 'node:http';
-import { AgentChromeUser } from '../../app/db/models/AgentChromeUser.js';
+import { randomUUID } from 'node:crypto';
 import { AgentEvent } from '../../app/db/models/AgentEvent.js';
 import { AgentFile } from '../../app/db/models/AgentFile.js';
-import { AgentStreamChromeUser } from '../../app/db/models/AgentStreamChromeUser.js';
+import { AgentStreamBrowserExtensionUser } from '../../app/db/models/AgentStreamBrowserExtensionUser.js';
 
-export class ChromeClient
+export class BrowserExtensionClient
 {
   static maxFileBytes = 10 * 1024 * 1024;
   static maxAttachmentBytes = 20 * 1024 * 1024;
 
-  static #defaultHost = '127.0.0.1';
-  static #defaultPort = 31749;
   static #requestRetentionMs = 30 * 60 * 1000;
   static #controlLeaseMs = 15_000;
   static #uuidV4 = '[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}';
-  static #streamIdPattern = new RegExp(`^${ChromeClient.#uuidV4}$`);
-  static #statusPathPattern = new RegExp(`^/requests/(${ChromeClient.#uuidV4})$`);
-  static #resultPathPattern = new RegExp(`^/requests/(${ChromeClient.#uuidV4})/actions/(${ChromeClient.#uuidV4})$`);
-  static #chatPathPattern = new RegExp(`^/requests/chats/(${ChromeClient.#uuidV4})$`);
-  static #attachmentPathPattern = new RegExp(`^/requests/chats/(${ChromeClient.#uuidV4})/attachments/(${ChromeClient.#uuidV4})$`);
+  static #streamIdPattern = new RegExp(`^${BrowserExtensionClient.#uuidV4}$`);
+  static #statusPathPattern = new RegExp(`^/requests/(${BrowserExtensionClient.#uuidV4})$`);
+  static #resultPathPattern = new RegExp(`^/requests/(${BrowserExtensionClient.#uuidV4})/actions/(${BrowserExtensionClient.#uuidV4})$`);
+  static #chatPathPattern = new RegExp(`^/requests/chats/(${BrowserExtensionClient.#uuidV4})$`);
+  static #attachmentPathPattern = new RegExp(`^/requests/chats/(${BrowserExtensionClient.#uuidV4})/attachments/(${BrowserExtensionClient.#uuidV4})$`);
   static #inlineImages = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp']);
-  static #browserUnavailable = 'The browser is unavailable. Enable browser control in the Chrome extension to continue.';
+  static #browserUnavailable = 'The browser is unavailable. Enable browser control in the browser extension to continue.';
 
-  #tokenHash;
-  #host;
-  #port;
-  #users;
   #chats;
   #history;
   #attachment;
   #requests = new Map();
   #activeRequests = new Map();
+  #chatSubscriptions = new Map();
   #deletingStreams = new Set();
   #browserControls = new Map();
-  #server;
   #integration;
+  #stopping = false;
 
-  constructor({ token, listenHost = ChromeClient.#defaultHost, listenPort = ChromeClient.#defaultPort, accounts } = {})
+  constructor({ accounts } = {})
   {
-    if (token && !/^[a-f0-9]{64}$/i.test(token))
-    {
-      throw new Error('SMITH_CHROME_TOKEN must be a 64-character hexadecimal token.');
-    }
-    if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535)
-    {
-      throw new Error('SMITH_CHROME_PORT must be between 1 and 65535.');
-    }
-    this.#tokenHash = token ? this.#digest(`Bearer ${token}`) : null;
-    this.#host = listenHost;
-    this.#port = listenPort;
-    this.#users = accounts ?? AgentChromeUser;
-    this.#chats = accounts ?? AgentStreamChromeUser;
-    this.#history = accounts ? accounts.history?.bind(accounts) : AgentEvent.chromeHistory.bind(AgentEvent);
-    this.#attachment = accounts ? accounts.attachment?.bind(accounts) : AgentFile.chromeAttachment.bind(AgentFile);
+    this.#chats = accounts ?? AgentStreamBrowserExtensionUser;
+    this.#history = accounts ? accounts.history?.bind(accounts) : AgentEvent.browserExtensionHistory.bind(AgentEvent);
+    this.#attachment = accounts ? accounts.attachment?.bind(accounts) : AgentFile.browserExtensionAttachment.bind(AgentFile);
   }
 
-  async start(integration)
+  start(integration)
   {
     this.#integration = integration;
-    this.#server = createServer((request, response) =>
-    {
-      this.#handle(request, response).catch((error) =>
-      {
-        console.error('[ChromeClient] Request failed:', error);
-        if (!response.destroyed && !response.headersSent)
-        {
-          const missingChannel = error?.message === 'Unknown channel uid: chrome.';
-          this.#json(response, missingChannel ? 503 : 500, {
-            error: missingChannel
-              ? 'Canal Chrome absent de la base Agent Smith. Lance npm run db:update dans agent-smith.'
-              : 'Erreur interne d’Agent Smith. Consulte sa console.',
-          });
-        }
-      });
-    });
-    this.#server.requestTimeout = 10_000;
-    await new Promise((resolve, reject) =>
-    {
-      this.#server.once('error', reject);
-      this.#server.listen(this.#port, this.#host, resolve);
-    });
+    this.#stopping = false;
   }
 
-  async stop()
+  stop()
   {
-    if (this.#server?.listening)
+    this.#stopping = true;
+    for (const streamId of this.#browserControls.keys()) this.#setBrowserControl(streamId, null);
+    for (const subscribers of this.#chatSubscriptions.values())
     {
-      await new Promise((resolve, reject) =>
-      {
-        this.#server.close((error) => error ? reject(error) : resolve());
-      });
+      for (const response of subscribers) response.end();
     }
   }
 
@@ -102,11 +61,6 @@ export class ChromeClient
       'X-Content-Type-Options': 'nosniff',
     });
     response.end(JSON.stringify(data));
-  }
-
-  #digest(value)
-  {
-    return createHash('sha256').update(value).digest();
   }
 
   async #readJson(request, maxBytes)
@@ -132,38 +86,8 @@ export class ChromeClient
     }
   }
 
-  async #authenticate(request)
+  async handle(request, response, account)
   {
-    const origin = request.headers.origin;
-    const login = request.headers['x-smith-login'];
-    const authorization = request.headers.authorization ?? '';
-    const token = /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1];
-    let account;
-    if (token && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin) || /^moz-extension:\/\/[a-z0-9-]+$/i.test(origin)))
-    {
-      if (AgentChromeUser.isValidLogin(login))
-      {
-        account = await this.#users.authenticate(this.#integration.agentUid, login, AgentChromeUser.hashToken(token));
-      }
-      else if (login === undefined && this.#tokenHash
-        && request.headers.host === `${ChromeClient.#defaultHost}:${this.#port}`
-        && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
-        && timingSafeEqual(this.#digest(authorization), this.#tokenHash))
-      {
-        account = { uuid: null, login: 'chrome-user', fullName: 'Utilisateur Chrome' };
-      }
-    }
-    return account;
-  }
-
-  async #handle(request, response)
-  {
-    const account = await this.#authenticate(request);
-    if (!account)
-    {
-      return this.#json(response, 403, { error: 'Accès refusé. Vérifie le login et le token.' });
-    }
-
     const { method, url } = request;
     const { pathname, searchParams } = new URL(url, 'http://localhost');
     if (method === 'GET' && pathname === '/requests')
@@ -175,17 +99,25 @@ export class ChromeClient
       return this.#handleActivity(response, account.uuid);
     }
 
-    if (account.uuid && pathname === '/requests/chats' && (method === 'GET' || method === 'POST'))
+    if (pathname === '/requests/chats' && (method === 'GET' || method === 'POST'))
     {
       return this.#handleChatList(request, response, account);
     }
-    const attachmentPath = ChromeClient.#attachmentPathPattern.exec(pathname);
+    const attachmentPath = BrowserExtensionClient.#attachmentPathPattern.exec(pathname);
     if (method === 'GET' && attachmentPath)
     {
       return this.#handleAttachment(response, account, attachmentPath[1], attachmentPath[2]);
     }
-    const chatPath = ChromeClient.#chatPathPattern.exec(pathname);
-    if (account.uuid && chatPath && ['GET', 'POST', 'DELETE'].includes(method))
+    if (method === 'GET' && pathname.endsWith('/events'))
+    {
+      const subscriptionPath = BrowserExtensionClient.#chatPathPattern.exec(pathname.slice(0, -'/events'.length));
+      if (subscriptionPath)
+      {
+        return this.#subscribeToChat(response, account, subscriptionPath[1]);
+      }
+    }
+    const chatPath = BrowserExtensionClient.#chatPathPattern.exec(pathname);
+    if (chatPath && ['GET', 'POST', 'DELETE'].includes(method))
     {
       return this.#handleChat(request, response, account, chatPath[1], searchParams);
     }
@@ -196,13 +128,13 @@ export class ChromeClient
       return this.#handleBrowserControl(request, response, account);
     }
 
-    const statusPath = ChromeClient.#statusPathPattern.exec(url);
+    const statusPath = BrowserExtensionClient.#statusPathPattern.exec(url);
     if (method === 'GET' && statusPath)
     {
       return this.#handleStatus(response, statusPath[1], account.uuid);
     }
 
-    const resultPath = ChromeClient.#resultPathPattern.exec(url);
+    const resultPath = BrowserExtensionClient.#resultPathPattern.exec(url);
     if (method === 'POST' && resultPath)
     {
       return this.#handleActionResult(request, response, resultPath[1], resultPath[2], account.uuid);
@@ -213,6 +145,47 @@ export class ChromeClient
       return this.#handleMessage(request, response, account);
     }
     return this.#json(response, 404, { error: 'Route inconnue.' });
+  }
+
+  async #subscribeToChat(response, account, streamId)
+  {
+    if (!await this.#chats.owns(account, streamId))
+    {
+      return this.#json(response, 404, { error: 'Chat introuvable.' });
+    }
+    if (response.destroyed) return;
+    if (this.#stopping) return this.#json(response, 503, { error: 'Le service s’arrête.' });
+
+    let subscribers = this.#chatSubscriptions.get(streamId);
+    if (!subscribers)
+    {
+      subscribers = new Set();
+      this.#chatSubscriptions.set(streamId, subscribers);
+    }
+
+    response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+    subscribers.add(response);
+    const heartbeat = setInterval(() => this.#writeChatEvent(response, ': heartbeat\n\n'), 15_000);
+    response.once('close', () =>
+    {
+      clearInterval(heartbeat);
+      subscribers.delete(response);
+      if (!subscribers.size) this.#chatSubscriptions.delete(streamId);
+    });
+    this.#writeChatEvent(response, 'event: changed\ndata: {}\n\n');
+  }
+
+  #writeChatEvent(response, event)
+  {
+    if (!response.writableEnded && !response.destroyed && !response.write(event)) response.destroy();
+  }
+
+  #notifyChatChanged(streamId)
+  {
+    for (const response of this.#chatSubscriptions.get(streamId) ?? [])
+    {
+      this.#writeChatEvent(response, 'event: changed\ndata: {}\n\n');
+    }
   }
 
   #handleActivity(response, accountUuid)
@@ -249,21 +222,18 @@ export class ChromeClient
     const streamId = randomUUID();
     if (!await this.#chats.createChat(account, streamId))
     {
-      return this.#json(response, 503, { error: 'Impossible de créer le chat Chrome.' });
+      return this.#json(response, 503, { error: 'Impossible de créer le chat browser extension.' });
     }
     return this.#json(response, 201, { streamId });
   }
 
   async #handleAttachment(response, account, streamId, fileId)
   {
-    const stream = account.uuid
-      ? await this.#chats.owns(account, streamId)
-      : !await this.#chats.hasOwner(this.#integration.agentUid, streamId)
-        && await this.#integration.resolveStream(streamId, { create: false });
+    const stream = await this.#chats.owns(account, streamId);
     const file = stream?.uuid && await this.#attachment(stream.uuid, fileId);
     if (!file) return this.#json(response, 404, { error: 'Pièce jointe introuvable.' });
     response.writeHead(200, {
-      'Content-Type': ChromeClient.#inlineImages.has(file.mimeType) ? file.mimeType : 'application/octet-stream',
+      'Content-Type': BrowserExtensionClient.#inlineImages.has(file.mimeType) ? file.mimeType : 'application/octet-stream',
       'Content-Length': file.data.length,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
@@ -330,7 +300,7 @@ export class ChromeClient
   {
     for (const [id, entry] of this.#requests)
     {
-      if (entry.done && Date.now() - entry.updatedAt > ChromeClient.#requestRetentionMs)
+      if (entry.done && Date.now() - entry.updatedAt > BrowserExtensionClient.#requestRetentionMs)
       {
         this.#requests.delete(id);
       }
@@ -345,9 +315,10 @@ export class ChromeClient
   {
     const payload = await this.#readJson(request, 1024);
     if (payload.error) return this.#json(response, payload.status, { error: payload.error });
-    const { streamId, controlId } = payload.data ?? {};
-    if (typeof streamId !== 'string' || !ChromeClient.#streamIdPattern.test(streamId)
-      || (controlId !== null && (typeof controlId !== 'string' || !ChromeClient.#streamIdPattern.test(controlId))))
+    const { streamId, controlId, operation } = payload.data ?? {};
+    if (typeof streamId !== 'string' || !BrowserExtensionClient.#streamIdPattern.test(streamId)
+      || (controlId !== null && (typeof controlId !== 'string' || !BrowserExtensionClient.#streamIdPattern.test(controlId)))
+      || (operation !== undefined && (controlId === null || !['claim', 'renew', 'release'].includes(operation))))
     {
       return this.#json(response, 400, { error: 'Invalid browser control session.' });
     }
@@ -355,21 +326,32 @@ export class ChromeClient
     {
       return this.#json(response, 404, { error: 'Chat introuvable.' });
     }
+    const current = this.#browserControls.get(streamId);
+    if (operation === 'renew' && (current?.id !== controlId || current.expiresAt <= Date.now()))
+    {
+      return this.#json(response, 409, { error: 'Ce contrôle a expiré ou a été repris par une autre vue.' });
+    }
+    if (operation === 'release')
+    {
+      if (current?.id === controlId) this.#setBrowserControl(streamId, null);
+      return this.#json(response, 200, { enabled: false });
+    }
+
     this.#setBrowserControl(streamId, controlId);
     return this.#json(response, 200, { enabled: controlId !== null });
   }
 
   async #handleMessage(request, response, account)
   {
-    const payload = await this.#readJson(request, Math.ceil(ChromeClient.maxAttachmentBytes * 4 / 3) + 32_768);
+    const payload = await this.#readJson(request, Math.ceil(BrowserExtensionClient.maxAttachmentBytes * 4 / 3) + 32_768);
     if (payload.error)
     {
       return this.#json(response, payload.status, { error: payload.error });
     }
     const { message, streamId, domEvent, attachments: uploads = [] } = payload.data ?? {};
-    if (typeof streamId !== 'string' || !ChromeClient.#streamIdPattern.test(streamId))
+    if (typeof streamId !== 'string' || !BrowserExtensionClient.#streamIdPattern.test(streamId))
     {
-      return this.#json(response, 400, { error: 'Identifiant de stream Chrome invalide.' });
+      return this.#json(response, 400, { error: 'Identifiant de stream browser extension invalide.' });
     }
     if (!Array.isArray(uploads) || uploads.length > 8 || (domEvent && uploads.length))
     {
@@ -393,8 +375,8 @@ export class ChromeClient
       }
       files.push({ name: upload.name, mimeType: upload.mimeType, data });
     }
-    if (files.some(file => file.data.length > ChromeClient.maxFileBytes)
-      || files.reduce((total, file) => total + file.data.length, 0) > ChromeClient.maxAttachmentBytes)
+    if (files.some(file => file.data.length > BrowserExtensionClient.maxFileBytes)
+      || files.reduce((total, file) => total + file.data.length, 0) > BrowserExtensionClient.maxAttachmentBytes)
     {
       return this.#json(response, 413, { error: 'Limite de 10 Mio par fichier et 20 Mio par message.' });
     }
@@ -406,7 +388,7 @@ export class ChromeClient
     if (domEvent !== undefined)
     {
       const control = this.#browserControls.get(streamId);
-      if (typeof domEvent?.watchId !== 'string' || !ChromeClient.#streamIdPattern.test(domEvent.watchId)
+      if (typeof domEvent?.watchId !== 'string' || !BrowserExtensionClient.#streamIdPattern.test(domEvent.watchId)
         || !control || control.id !== domEvent.controlId || control.expiresAt <= Date.now())
       {
         return this.#json(response, 403, { error: 'Le déclencheur DOM ne dispose plus du contrôle du navigateur.' });
@@ -416,7 +398,7 @@ export class ChromeClient
     const active = this.#activeRequests.get(streamId);
     if (this.#deletingStreams.has(streamId) || (active && domEvent))
     {
-      return this.#json(response, 409, { error: 'Une demande est déjà en cours pour ce profil Chrome.' });
+      return this.#json(response, 409, { error: 'Une demande est déjà en cours pour ce profil browser extension.' });
     }
 
     const requestId = randomUUID();
@@ -437,6 +419,7 @@ export class ChromeClient
     {
       const incoming = { streamId, requestId, message: message.trim(), account, domEvent, files };
       const { sequence, attachments } = await this.#integration.publishMessage(incoming);
+      this.#notifyChatChanged(streamId);
       // Publication can overlap the end of the previous agent task.
       entry.finished = false;
       this.#integration.notifyInput(streamId);
@@ -452,6 +435,29 @@ export class ChromeClient
       entry.receiving--;
       if (entry.finished && !entry.receiving) this.#finishRequest(entry);
     }
+  }
+
+  async listStreams(streamId)
+  {
+    if (streamId === undefined)
+    {
+      return await this.#chats.listAgentStreams(this.#integration.agentUid);
+    }
+
+    const request = this.#activeRequests.get(streamId);
+
+    if (!request?.accountUuid)
+    {
+      throw new Error('Listing browser extension streams requires an active request from an authenticated browser extension account.');
+    }
+
+    const { chats } = await this.#chats.chats({ uuid: request.accountUuid });
+    return chats.map(({ id, title }) => ({ streamId: id, label: title || null }));
+  }
+
+  async listStreamUsers(streamId)
+  {
+    return await this.#chats.listStreamUsers(this.#integration.agentUid, streamId);
   }
 
   startTask(streamId)
@@ -478,9 +484,7 @@ export class ChromeClient
 
   async #canUseStream(account, streamId)
   {
-    if (account.uuid) return Boolean(await this.#chats.owns(account, streamId));
-    await this.#integration.resolveStream(streamId);
-    return !await this.#chats.hasOwner(this.#integration.agentUid, streamId);
+    return Boolean(await this.#chats.owns(account, streamId));
   }
 
   #setBrowserControl(streamId, controlId)
@@ -488,23 +492,24 @@ export class ChromeClient
     const action = this.#activeRequests.get(streamId)?.action;
     if (action && action.command.controlId !== controlId)
     {
-      action.finish(null, ChromeClient.#browserUnavailable);
+      action.finish(null, BrowserExtensionClient.#browserUnavailable);
     }
     if (controlId === null) this.#browserControls.delete(streamId);
-    else this.#browserControls.set(streamId, { id: controlId, expiresAt: Date.now() + ChromeClient.#controlLeaseMs });
+    else this.#browserControls.set(streamId, { id: controlId, expiresAt: Date.now() + BrowserExtensionClient.#controlLeaseMs });
   }
 
   async runBrowserAction(streamId, type, params = {})
   {
+    if (this.#stopping) throw new Error(BrowserExtensionClient.#browserUnavailable);
     const entry = this.#activeRequests.get(streamId);
     const control = this.#browserControls.get(streamId);
     if (!entry || !control || control.expiresAt <= Date.now())
     {
-      throw new Error(ChromeClient.#browserUnavailable);
+      throw new Error(BrowserExtensionClient.#browserUnavailable);
     }
     if (entry.action)
     {
-      throw new Error('A Chrome action is already running.');
+      throw new Error('A browser extension action is already running.');
     }
 
     try
@@ -513,7 +518,7 @@ export class ChromeClient
       {
         const requiresApproval = type === 'execute-javascript';
         const timeoutMs = requiresApproval ? 90_000 : 15_000;
-        const timeoutError = requiresApproval ? 'The Chrome JavaScript request expired.' : ChromeClient.#browserUnavailable;
+        const timeoutError = requiresApproval ? 'The browser extension JavaScript request expired.' : BrowserExtensionClient.#browserUnavailable;
         const timer = setTimeout(() => reject(new Error(timeoutError)), timeoutMs);
         const command = { id: randomUUID(), controlId: control.id, type, params };
         if (requiresApproval) command.expiresAt = Date.now() + timeoutMs;
@@ -540,9 +545,9 @@ export class ChromeClient
     const action = entry?.action;
     if (!action || entry.accountUuid !== accountUuid || action.command.id !== actionId)
     {
-      return this.#json(response, 404, { error: 'Action Chrome expirée.' });
+      return this.#json(response, 404, { error: 'Action browser extension expirée.' });
     }
-    const maxBytes = action.command.type === 'screenshot' ? Math.ceil(ChromeClient.maxFileBytes * 4 / 3) + 1024 : 64 * 1024;
+    const maxBytes = action.command.type === 'screenshot' ? Math.ceil(BrowserExtensionClient.maxFileBytes * 4 / 3) + 1024 : 64 * 1024;
     const payload = await this.#readJson(request, maxBytes);
     if (payload.error)
     {
@@ -552,11 +557,23 @@ export class ChromeClient
     const control = this.#browserControls.get(entry.streamId);
     if (entry.action !== action || control?.id !== action.command.controlId || control.expiresAt <= Date.now())
     {
-      return this.#json(response, 404, { error: 'Action Chrome expirée.' });
+      return this.#json(response, 404, { error: 'Action browser extension expirée.' });
     }
     const error = typeof payload.data?.error === 'string' ? payload.data.error.slice(0, 500) : null;
     action.finish(payload.data?.result, error);
     return this.#json(response, 200, { accepted: true });
+  }
+
+  async sendMessage(streamId, publishMessage)
+  {
+    if (!BrowserExtensionClient.#streamIdPattern.test(streamId) || this.#deletingStreams.has(streamId)
+      || !(await this.listStreamUsers(streamId)).length)
+    {
+      throw new Error('Unknown or unavailable browser extension conversation. Use browser_extension_list_streams to choose a destination.');
+    }
+
+    await publishMessage();
+    this.#notifyChatChanged(streamId);
   }
 
   async sendReply(streamId, publishReply)
@@ -564,19 +581,20 @@ export class ChromeClient
     const entry = this.#activeRequests.get(streamId);
     if (!entry || entry.done)
     {
-      throw new Error('Chrome request is unavailable.');
+      throw new Error('browser extension request is unavailable.');
     }
     if (entry.replies.length >= 50)
     {
-      throw new Error('Chrome reply limit reached.');
+      throw new Error('browser extension reply limit reached.');
     }
     entry.replies.push(await publishReply(entry.requestId));
     entry.updatedAt = Date.now();
+    this.#notifyChatChanged(streamId);
   }
 
   #finishRequest(entry)
   {
-    entry.action?.finish(null, ChromeClient.#browserUnavailable);
+    entry.action?.finish(null, BrowserExtensionClient.#browserUnavailable);
     entry.subtasks?.clear();
     entry.done = true;
     entry.updatedAt = Date.now();

@@ -7,10 +7,10 @@ import { AgentSkill } from '../../AgentSkill.js';
 import { AgentUtils } from '../../AgentUtils.js';
 import { OpenAIAudioSpeech } from '../../net/client/openai/OpenAIAudioSpeech.js';
 
-const OUTPUT_FORMATS = new Set(['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm']);
-
 export class OpenAiAudioSpeechSkill extends AgentSkill
 {
+  static #OUTPUT_FORMATS = new Set(['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm']);
+
   constructor({ url, apiKey, model, voice })
   {
     super();
@@ -181,7 +181,7 @@ export class OpenAiAudioSpeechSkill extends AgentSkill
     const streamId = context.streamId;
     const outputFormat = AgentUtils.normalizeRequiredString(args.outputFormat, 'outputFormat').toLowerCase();
 
-    if (!OUTPUT_FORMATS.has(outputFormat))
+    if (!OpenAiAudioSpeechSkill.#OUTPUT_FORMATS.has(outputFormat))
     {
       throw new Error(`Unsupported outputFormat: ${outputFormat}`);
     }

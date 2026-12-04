@@ -9,13 +9,13 @@ import { AgentChannel } from './app/db/models/AgentChannel.js';
 import { AgentEvent } from './app/db/models/AgentEvent.js';
 import { AgentStream } from './app/db/models/AgentStream.js';
 import { DbQueryAgentEvents } from './app/db/queries/DbQueryAgentEvents.js';
+import { DbQueryAgentEventLexicalSearch } from './app/db/queries/DbQueryAgentEventLexicalSearch.js';
+import { DbQueryAgentEventSemanticSearch } from './app/db/queries/DbQueryAgentEventSemanticSearch.js';
 import { DbQueryAgentStream } from './app/db/queries/DbQueryAgentStream.js';
 
 export class AgentEventManager
 {
-  constructor(agent, {
-    eventSizeWarningBytes = 20000*3.5, //env 20k tokens
-  } = {})
+  constructor(agent)
   {
     if (!agent)
     {
@@ -24,7 +24,24 @@ export class AgentEventManager
 
     this.agent = agent;
     this.agentUuid = null;
-    this.eventSizeWarningBytes = eventSizeWarningBytes;
+  }
+
+  static prepareEvent(event)
+  {
+    return { ...event, createdAt: event.createdAt ?? new Date().toISOString() };
+  }
+
+  static measureEvent(event)
+  {
+    return Buffer.byteLength(AgentUtils.stringifyForPrompt(event), 'utf8');
+  }
+
+  static formatResult(result, durationMs)
+  {
+    const payload = Number.isFinite(durationMs)
+      ? (result && typeof result === 'object' && !Array.isArray(result) ? { ...result, durationMs } : { result, durationMs })
+      : result;
+    return AgentUtils.formatToolResult(payload);
   }
 
   async load()
@@ -60,10 +77,7 @@ export class AgentEventManager
       throw new Error('streamId is required');
     }
 
-    let pushedEvent = {
-      ...event,
-      createdAt: event.createdAt ?? new Date().toISOString(),
-    };
+    let pushedEvent = AgentEventManager.prepareEvent(event);
 
     if (this.#containsNul(pushedEvent.data))
     {
@@ -87,24 +101,25 @@ export class AgentEventManager
       };
     }
 
-    const eventSizeBytes = Buffer.byteLength(
-      AgentUtils.stringifyForPrompt(pushedEvent),
-      'utf8'
-    );
+    const eventSizeBytes = AgentEventManager.measureEvent(pushedEvent);
+    const eventMaxSize = this.agent.eventMaxSize;
 
-    if (this.eventSizeWarningBytes > 0 && eventSizeBytes > this.eventSizeWarningBytes)
+    // Keep definitions inline so compression can deactivate a skill by removing its load result.
+    const isSkillDefinition = pushedEvent.type === 'tool_result' && pushedEvent.data?.name?.split('.').at(-1) === 'agent_skill_load'
+      && Array.isArray(pushedEvent.data.result?.tools);
+    if (!isSkillDefinition && eventMaxSize > 0 && eventSizeBytes > eventMaxSize)
     {
       console.warn(
         `[AgentEventManager] Large event truncated: streamId=${pushedEvent.streamId}, ` +
         `type=${pushedEvent.type}, ` +
-        `size=${eventSizeBytes} bytes, limit=${this.eventSizeWarningBytes} bytes`
+        `size=${eventSizeBytes} bytes, limit=${eventMaxSize} bytes`
       );
 
       const omitted = {
         omitted: true,
         reason: 'EVENT_TOO_LARGE',
         originalSizeBytes: eventSizeBytes,
-        maxSizeBytes: this.eventSizeWarningBytes,
+        maxSizeBytes: eventMaxSize,
       };
 
       if (pushedEvent.type === 'tool_call')
@@ -221,6 +236,66 @@ export class AgentEventManager
     }
 
     return limit == null ? events : events.reverse();
+  }
+
+  async searchEvents(embedding, embeddingModel, filters)
+  {
+    const query = new DbQueryAgentEventSemanticSearch();
+    return await this.#searchEvents(query, [JSON.stringify(embedding), this.agentUuid, embeddingModel], filters);
+  }
+
+  async searchEventsLexically(text, filters)
+  {
+    const query = new DbQueryAgentEventLexicalSearch();
+    return await this.#searchEvents(query, [text, this.agentUuid], filters);
+  }
+
+  async #searchEvents(query, params, { source, streamId, limit })
+  {
+    const filters = [];
+    const events = [];
+
+    if (source !== null)
+    {
+      params.push(source);
+      filters.push(`"source" = $${params.length}`);
+    }
+
+    if (streamId !== null)
+    {
+      params.push(streamId);
+      filters.push(`"stream_id" = $${params.length}`);
+    }
+
+    try
+    {
+      await query.search(filters.join(' AND '), params, { order: '"score" DESC, "sequence" DESC', limit });
+
+      while (await query.next())
+      {
+        events.push({
+          uuid: query.event.uuid,
+          type: query.event.type,
+          data: query.event.data,
+          createdAt: query.event.createdAt,
+          source: query.getFieldValue('source'),
+          streamId: query.getFieldValue('stream_id'),
+          score: Number(query.getFieldValue('score')),
+        });
+      }
+    }
+    finally
+    {
+      query.close();
+    }
+
+    return events;
+  }
+
+  async deleteTaskStream(streamId)
+  {
+    const stream = await this.resolveStream('task', streamId, { create: false });
+    if (stream) await stream.delete();
   }
 
   async resolveStream(channelUid, streamId, { create = true } = {})
@@ -508,7 +583,7 @@ export class AgentEventManager
   }
 
 
-  async compressStream(channelUid, streamId, targetSize)
+  async compressStream(channelUid, streamId, targetSize, buildOptions)
   {
     const events = await this.getLastEvents(channelUid, streamId);
     const maxToolEvents = 30;
@@ -603,7 +678,7 @@ export class AgentEventManager
     };
 
     const agentInput = this.agent.getInputBySource(channelUid);
-    const initialSize = await this.#getContextCharSize(streamId, null, agentInput);
+    const initialSize = await this.#getContextCharSize(streamId, null, agentInput, buildOptions);
     let currentSize = initialSize;
     let removedEventCount = 0;
     const removedEventUuids = new Set();
@@ -632,7 +707,7 @@ export class AgentEventManager
 
         removeToolEvent(event);
         unprotectedToolEventCount--;
-        currentSize = await this.#getContextCharSize(streamId, events, agentInput);
+        currentSize = await this.#getContextCharSize(streamId, events, agentInput, buildOptions);
       }
       else
       {
@@ -659,7 +734,7 @@ export class AgentEventManager
         removeEvent(event);
       }
 
-      currentSize = await this.#getContextCharSize(streamId, events, agentInput);
+      currentSize = await this.#getContextCharSize(streamId, events, agentInput, buildOptions);
     }
 
     if (removedEventCount > 0)
@@ -685,17 +760,15 @@ export class AgentEventManager
     return Math.max(0, initialSize - currentSize);
   }
 
-  async #getContextCharSize(streamId, events = null, agentInput = null)
+  async #getContextCharSize(streamId, events = null, agentInput = null, buildOptions)
   {
-    const context = events
-      ? await this.agent.getContext(streamId, this.buildEventsPrompt(events), agentInput)
-      : await this.agent.getContext(streamId, null, agentInput);
-    const tools = this.agent.buildModelTools(context.loadedSkillNames, streamId);
-    const body = this.agent.openAIClient.buildRequest({
+    const context = await this.agent.getContext(streamId, events ? this.buildEventsPrompt(events) : null, agentInput);
+    const options = buildOptions ? buildOptions(context) : {
       instructions: context.systemPrompt,
       input: context.userPrompt,
-      tools,
-    });
+      tools: this.agent.buildModelTools(undefined, streamId),
+    };
+    const body = this.agent.openAIClient.buildRequest(options);
 
     return this.agent.openAIClient.serializeContextForTokenEstimate(body).length;
   }
@@ -758,31 +831,12 @@ export class AgentEventManager
     const toolName = String(data.name ?? data.toolName ?? '');
     const toolResult = rejected ? data.cause : data.result;
     const hasError = toolResult?.ok === false && toolResult.error != null;
-    const durationMs = Number.isFinite(data.durationMs) ? data.durationMs : null;
-    let payload = hasError ? toolResult.error : toolResult;
-
-    if (durationMs !== null)
-    {
-      if (payload && typeof payload === 'object' && !Array.isArray(payload))
-      {
-        payload = {
-          ...payload,
-          durationMs,
-        };
-      }
-      else
-      {
-        payload = {
-          result: payload,
-          durationMs,
-        };
-      }
-    }
+    const payload = hasError ? toolResult.error : toolResult;
 
     messages.push({
       role: 'tool',
       tool_call_id: data.call_id ?? data.callId ?? '[unknown]',
-      content: AgentUtils.formatToolResult(payload),
+      content: AgentEventManager.formatResult(payload, data.durationMs),
     });
   }
 

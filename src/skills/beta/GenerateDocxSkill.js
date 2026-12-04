@@ -620,7 +620,7 @@ export class GenerateDocxSkill extends AgentSkill
     {
       if (this._tag(node) !== '#text')
       {
-        if (this._tag(node) !== 'page-break' || this._tag(cleanNodes.at(-1)) !== 'page-break')
+        if (this._tag(node) !== 'page-break' || !cleanNodes.length || this._tag(cleanNodes.at(-1)) !== 'page-break')
         {
           cleanNodes.push(node);
         }

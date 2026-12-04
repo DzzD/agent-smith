@@ -6,10 +6,10 @@
 import { AgentSkill } from '../../AgentSkill.js';
 import { AgentUtils } from '../../AgentUtils.js';
 
-const BRAVE_SEARCH_REQUEST_COST = 0.005;
-
 export class BraveSearchSkill extends AgentSkill
 {
+  static #BRAVE_SEARCH_REQUEST_COST = 0.005;
+
   constructor({
     apiKey,
     offset = 0,
@@ -251,7 +251,7 @@ Searching rules:
       summary: resultKey === 'web' ? summary : null,
       freshness,
       summarizer: payload.summarizer ?? null,
-      cost: BRAVE_SEARCH_REQUEST_COST,
+      cost: BraveSearchSkill.#BRAVE_SEARCH_REQUEST_COST,
       results: results.map((item) => ({
         title: item.title,
         url: item.url,

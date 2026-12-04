@@ -10,6 +10,8 @@ import { CoreLog } from '../core/CoreLog.js';
 
 export class Log extends CoreLog
 {
+  static
+  {
+    this.exclude(/^Core.*/i);
+  }
 }
-
-Log.exclude(/^Core.*/i);

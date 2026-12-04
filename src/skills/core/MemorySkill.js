@@ -218,7 +218,7 @@ export class MemorySkill extends AgentSkill
           files: await this.#getMemoryFiles(memories.memory.uuid),
         };
 
-        if (results.length > 0 && JSON.stringify([...results, result]).length > this.toolValueMaxChar)
+        if (results.length > 0 && JSON.stringify([...results, result]).length > this.agent.inlineToolMaxSize)
         {
           break;
         }

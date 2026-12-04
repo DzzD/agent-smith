@@ -301,6 +301,11 @@ export class WebChatInput extends AgentInput
     });
   }
 
+  async updateSubTaskLabel(streamId, label, taskUid)
+  {
+    await this.startSubTask(streamId, label, taskUid);
+  }
+
   async endSubTask(streamId, taskUid = '', status = 'success', cost = null)
   {
     await this.webChatClient.sendTypingSubTask(streamId, {

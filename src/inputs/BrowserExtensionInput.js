@@ -1,32 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { AgentInput } from '../AgentInput.js';
-import { ChromeClient } from '../net/client/ChromeClient.js';
+import { AgentUtils } from '../AgentUtils.js';
+import { BrowserExtensionClient } from '../net/client/BrowserExtensionClient.js';
+import { BrowserExtensionServerComponent } from '../app/server/components/BrowserExtensionServerComponent.js';
 
-export class ChromeInput extends AgentInput
+export class BrowserExtensionInput extends AgentInput
 {
   #client;
 
   constructor(options)
   {
-    super({ source: 'chrome' });
-    this.#client = new ChromeClient(options);
+    super({ source: 'browser_extension' });
+    this.#client = new BrowserExtensionClient(options);
+  }
+
+  createHttpService()
+  {
+    return new BrowserExtensionServerComponent(this.#client);
   }
 
   async start()
   {
-    await this.#client.start({
+    this.#client.start({
       agentUid: this.agent.agentUid,
       agentName: this.agent.name,
-      resolveStream: (streamId, options) => this.agent.eventManager.resolveStream(this.source, streamId, options),
       publishMessage: (message) => this.#publishMessage(message),
       notifyInput: (streamId) => this.agent.onInput({ agentInput: this, streamId }),
       finishStream: (streamId) => this.removeStream(streamId),
     });
-  }
-
-  async stop()
-  {
-    await this.#client.stop();
   }
 
   async #publishMessage({ streamId, requestId, message, account, domEvent, files })
@@ -34,8 +35,8 @@ export class ChromeInput extends AgentInput
     return this.#publishWithAttachments({
       type: 'input_message',
       streamId,
-      senderId: domEvent ? 'chrome-event' : account.login,
-      senderName: domEvent ? 'Événement Chrome' : account.fullName,
+      senderId: domEvent ? 'browser-extension-event' : account.login,
+      senderName: domEvent ? 'Événement browser extension' : account.fullName,
       ...(domEvent ? { metadata: { trigger: 'dom', watchId: domEvent.watchId } } : {}),
       channel: this.source,
       messageId: requestId,
@@ -43,6 +44,16 @@ export class ChromeInput extends AgentInput
       dataType: 'text',
       data: message,
     }, files);
+  }
+
+  async listStreams(streamId)
+  {
+    return await this.#client.listStreams(streamId);
+  }
+
+  async getStreamUsers(streamId)
+  {
+    return await this.#client.listStreamUsers(streamId);
   }
 
   async startTask(streamId)
@@ -73,39 +84,49 @@ export class ChromeInput extends AgentInput
     return this.#client.runBrowserAction(streamId, type, params);
   }
 
-  async answer(streamId, message, url, format, filenames = [])
+  async answer(streamId, message, url = null, format = 'text', filenames = [])
   {
-    await this.#client.sendReply(streamId, async (requestId) =>
-    {
-      if (!Array.isArray(filenames) || filenames.length > 8) throw new Error('Attach up to eight files.');
-      const files = filenames.length ? await this.#loadReplyFiles(streamId, filenames) : [];
-      const text = String(message).slice(0, 8000);
-      const { sequence, attachments } = await this.#publishWithAttachments({
-        type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent?.name || 'assistant',
-        parentMessageId: requestId, dataType: format, data: text, url, prompt: '',
-      }, files);
-      return { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
-    });
+    await this.#client.sendReply(streamId, (requestId) =>
+      this.#publishReply(streamId, message, url, format, filenames, { agentInput: this, streamId }, requestId));
   }
 
-  async #loadReplyFiles(streamId, filenames)
+  async sendMessage(streamId, message, url, format, filenames, context)
+  {
+    await this.#client.sendMessage(streamId, () => this.#publishReply(streamId, message, url, format, filenames, context, null));
+  }
+
+  async #publishReply(streamId, message, url, format, filenames, context, parentMessageId)
+  {
+    if (!Array.isArray(filenames) || filenames.length > 8) throw new Error('Attach up to eight files.');
+    const files = filenames.length ? await this.#loadReplyFiles(filenames, context) : [];
+    const text = String(message).slice(0, 8000);
+    const origin = AgentUtils.getMessageOrigin(context, this.source, streamId);
+    const { sequence, attachments } = await this.#publishWithAttachments({
+      type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent?.name || 'assistant',
+      ...(parentMessageId ? { parentMessageId } : {}),
+      ...(origin ? { metadata: { origin } } : {}), dataType: format, data: text, url, prompt: '',
+    }, files);
+    return { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
+  }
+
+  async #loadReplyFiles(filenames, context)
   {
     const manager = this.agent.skills.get('TempFileManagerSkill');
-    if (!manager) throw new Error('Chrome attachments require TempFileManagerSkill.');
+    if (!manager) throw new Error('browser extension attachments require TempFileManagerSkill.');
     const files = [];
     let totalBytes = 0;
     for (const name of filenames)
     {
-      const file = await manager._getFile(name, streamId, false, { agentInput: this, streamId });
+      const file = await manager._getFile(name, context.streamId, false, context);
       if (!file.data) throw new Error(`The attachment has no stored data: ${name}`);
       totalBytes += file.data.length;
-      if (file.data.length > ChromeClient.maxFileBytes || totalBytes > ChromeClient.maxAttachmentBytes)
+      if (file.data.length > BrowserExtensionClient.maxFileBytes || totalBytes > BrowserExtensionClient.maxAttachmentBytes)
       {
         throw new Error('Attachments are limited to 10 MiB per file and 20 MiB per message.');
       }
       files.push({
         ...file,
-        name: file.name.startsWith('chrome/attachments/') && file.description ? file.description : file.name,
+        name: /^(?:browser_extension|chrome)\/attachments\//.test(file.name) && file.description ? file.description : file.name,
       });
     }
     return files;
@@ -119,7 +140,7 @@ export class ChromeInput extends AgentInput
       return { sequence, attachments: [] };
     }
     const manager = this.agent.skills.get('TempFileManagerSkill');
-    if (!manager) throw new Error('Chrome attachments require TempFileManagerSkill.');
+    if (!manager) throw new Error('browser extension attachments require TempFileManagerSkill.');
     const context = { agentInput: this, streamId: event.streamId };
     const attachments = [];
     try
@@ -128,7 +149,7 @@ export class ChromeInput extends AgentInput
       {
         const name = file.name.split(/[\\/]/).at(-1).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200) || 'fichier';
         const extension = /\.[a-z0-9]{1,12}$/i.exec(name)?.[0] ?? '.bin';
-        const tempFileName = `chrome/attachments/${randomUUID()}${extension}`;
+        const tempFileName = `browser_extension/attachments/${randomUUID()}${extension}`;
         const mimeType = typeof file.mimeType === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(file.mimeType)
           ? file.mimeType.toLowerCase() : 'application/octet-stream';
         const stored = await manager.createFile({

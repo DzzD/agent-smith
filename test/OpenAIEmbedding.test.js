@@ -73,16 +73,13 @@ test('OpenAiEmbeddingSkill externalizes large embedding results before creating 
 {
   const skill = new OpenAiEmbeddingSkill({ apiKey: 'test-key', model: 'text-embedding-test', url: 'https://example.test/' });
   const storedFiles = [];
-
-  skill.agent = {
-    skills: new Map([
-      ['TempFileManagerSkill', {
-        async temp_file_remove() {},
-        async temp_file_create(file) { storedFiles.push({ file, data: null }); },
-        async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
-      }],
-    ]),
-  };
+  const agent = new Agent();
+  agent.registerSkill(skill);
+  agent.skills.set('TempFileManagerSkill', {
+    async temp_file_remove() {},
+    async temp_file_create(file) { storedFiles.push({ file, data: null }); },
+    async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
+  });
 
   assert.equal(skill.processToolData('open_ai_create_embeddings'), true);
 
@@ -106,16 +103,13 @@ test('AgentSkill externalizes a large aggregate result before creating an oversi
 {
   const skill = new OpenAiEmbeddingSkill({ apiKey: 'test-key', model: 'text-embedding-test', url: 'https://example.test/' });
   const storedFiles = [];
-
-  skill.agent = {
-    skills: new Map([
-      ['TempFileManagerSkill', {
-        async temp_file_remove() {},
-        async temp_file_create(file) { storedFiles.push({ file, data: null }); },
-        async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
-      }],
-    ]),
-  };
+  const agent = new Agent();
+  agent.registerSkill(skill);
+  agent.skills.set('TempFileManagerSkill', {
+    async temp_file_remove() {},
+    async temp_file_create(file) { storedFiles.push({ file, data: null }); },
+    async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
+  });
 
   const result = {
     structuredContent: {

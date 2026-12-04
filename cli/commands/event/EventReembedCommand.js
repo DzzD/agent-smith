@@ -1,7 +1,7 @@
 import { AgentUtils } from '../../../src/AgentUtils.js';
 import { AgentEvent } from '../../../src/app/db/models/AgentEvent.js';
 import { OpenAIEmbedding } from '../../../src/net/client/openai/OpenAIEmbedding.js';
-import { parseOptions } from '../agent/AgentCommandUtils.js';
+import { AgentCommandUtils } from '../agent/AgentCommandUtils.js';
 
 export class EventReembedCommand
 {
@@ -13,7 +13,7 @@ export class EventReembedCommand
 
   async run(argv)
   {
-    const options = parseOptions(argv);
+    const options = AgentCommandUtils.parseOptions(argv);
     const sourceModel = options['from-model'] === undefined ? null : String(options['from-model']).trim();
     const maxRequestsPerMinute = options['max-rpm'] === undefined ? null : Number(options['max-rpm']);
     const batchSize = options.batch === undefined ? 1 : Number(options.batch);

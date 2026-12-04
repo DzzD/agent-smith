@@ -4,20 +4,25 @@
  * Licensed under the MIT License.
  */
 import { AgentSkill } from './AgentSkill.js';
-import { AgentUtils } from './AgentUtils.js';
-import { DbQueryAgentEventSemanticSearch } from './app/db/queries/DbQueryAgentEventSemanticSearch.js';
-import { OpenAIEmbedding } from './net/client/openai/OpenAIEmbedding.js';
 
 export class AgentControlSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model } = {})
+  constructor()
   {
     super();
 
-    this.embeddingModel = model;
-    this.embeddingClient = url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null;
-
     this.tools = [
+      {
+        type: 'function',
+        name: 'agent_get_current_time',
+        description: 'Returns the current system time in UTC and in the requested IANA time zone, or the agent’s default time zone if omitted.',
+        parameters: {
+          type: 'object',
+          properties: { timeZone: { type: 'string', description: 'IANA time zone, e.g. Europe/Paris.' } },
+          required: [],
+          additionalProperties: false,
+        },
+      },
       {
         type: 'function',
         name: 'yield_until_next_event',
@@ -27,6 +32,20 @@ Do not call it while additional tool calls are still required to complete the cu
 Never call it immediately after sending a progress message or announcing an action that still needs to be performed.
 When no useful action remains, call this tool instead of calling another tool or sending a useless, redundant, or repetitive message.
 `        ,
+        parameters: {
+          type: 'object',
+          properties: {
+            result: { type: 'string', description: 'Final result for the parent when running a delegated task.' },
+            files: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Delegated task files to copy to the parent.' },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'agent_communication_list_sources',
+        description: 'Lists the communication inputs registered on this agent, including sources with no message history.',
         strict: true,
         parameters: {
           type: 'object',
@@ -35,120 +54,49 @@ When no useful action remains, call this tool instead of calling another tool or
           additionalProperties: false,
         },
       },
-      {
-        type: 'function',
-        name: 'search_stream_events',
-        description: 'Semantically searches persisted events in the current stream. Use it to find earlier messages, tool calls, or results by meaning.',
-        strict: true,
-        parameters: {
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: 'Semantic search query.' },
-            limit: { type: ['integer', 'null'], description: 'Maximum results. Defaults to 10.', minimum: 1, maximum: 50 },
-          },
-          required: ['query', 'limit'],
-          additionalProperties: false,
-        },
-      },
     ];
   }
 
   getHumanReadableToolAction(toolName, args = {})
   {
-    const toolNameReadable = {
-      yield_until_next_event: '',
-      search_stream_events: '💭 remembering events',
-    }[toolName];
+    return toolName === 'yield_until_next_event' ? '' : super.getHumanReadableToolAction(toolName, args);
+  }
 
-    if (toolNameReadable == null)
+  async agent_get_current_time({ timeZone } = {})
+  {
+    const now = new Date();
+    let formatter;
+    try
     {
-      return super.getHumanReadableToolAction(toolName, args);
+      formatter = new Intl.DateTimeFormat('fr-FR', {
+        timeZone: timeZone ?? this.agent.timeZone,
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hourCycle: 'h23', timeZoneName: 'longOffset',
+      });
+    }
+    catch (error)
+    {
+      if (error instanceof RangeError) throw new Error('Provide a valid IANA time zone, e.g. Europe/Paris.');
+      throw error;
     }
 
-    let toolArgsReadable = '';
+    const parts = Object.fromEntries(formatter.formatToParts(now).map(({ type, value }) => [type, value]));
+    const offset = parts.timeZoneName.replace(/^UTC/, '') || '+00:00';
+    return {
+      utc: now.toISOString(),
+      local: `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offset}`,
+      timeZone: formatter.resolvedOptions().timeZone,
+    };
+  }
 
-    switch (toolName)
-    {
-      case 'yield_until_next_event':
-      {
-        toolArgsReadable = '';
-        break;
-      }
-
-      case 'search_stream_events':
-      {
-        toolArgsReadable = args.query;
-        break;
-      }
-
-      default:
-      {
-        break;
-      }
-    }
-
-    if (!toolArgsReadable)
-    {
-      return toolNameReadable;
-    }
-
-    return `${toolNameReadable} (${toolArgsReadable})`;
+  async agent_communication_list_sources()
+  {
+    return { sources: [...new Set(this.agent.inputs.map(({ source }) => source))] };
   }
 
   async yield_until_next_event(args, context)
   {
     const toolName = 'yield_until_next_event';
     return await this.agent.callControlTool(toolName, args, context);
-  }
-
-  async search_stream_events({ query, limit }, context)
-  {
-    if (!this.embeddingClient || !this.embeddingModel)
-    {
-      throw new Error('Event semantic search requires embedding configuration.');
-    }
-
-    const stream = await this.agent.eventManager.resolveStream(context.agentInput.source, context.streamId, { create: false });
-
-    if (!stream)
-    {
-      return { events: [] };
-    }
-
-    const response = await this.embeddingClient.createEmbeddings({ input: [query], model: this.embeddingModel });
-    const queryEmbedding = response.embeddings[0];
-
-    if (!Array.isArray(queryEmbedding) || queryEmbedding.length === 0 || !queryEmbedding.every(Number.isFinite))
-    {
-      throw new Error('Embedding API returned an invalid query vector.');
-    }
-
-    const eventQuery = new DbQueryAgentEventSemanticSearch();
-    const events = [];
-
-    try
-    {
-      await eventQuery.search('', [JSON.stringify(queryEmbedding), stream.uuid, this.embeddingModel], {
-        order: '"score" DESC',
-        limit: limit ?? 10,
-      });
-
-      while (await eventQuery.next())
-      {
-        events.push({
-          uuid: eventQuery.event.uuid,
-          type: eventQuery.event.type,
-          data: eventQuery.event.data,
-          createdAt: eventQuery.event.createdAt,
-          score: Number(eventQuery.getFieldValue('score')),
-        });
-      }
-    }
-    finally
-    {
-      eventQuery.close();
-    }
-
-    return { events };
   }
 }

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * AppCoreJS Framework
  * GENERATED PROJECT CORE MODEL
  * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
@@ -9,6 +9,7 @@
  */
 
 import { DbObject } from '../../../app/db/DbObject.js';
+import { AgentCalendarSchedule } from '../../../app/db/models/AgentCalendarSchedule.js';
 import { AgentFile } from '../../../app/db/models/AgentFile.js';
 import { AgentMemory } from '../../../app/db/models/AgentMemory.js';
 import { AgentStream } from '../../../app/db/models/AgentStream.js';
@@ -39,52 +40,52 @@ export class CoreAgentAgent extends DbObject
         {
            uuid:
                 {
-                    columnName: "uuid",
-                    attributeName: "_uuid",
+                    columnName: 'uuid',
+                    attributeName: '_uuid',
                     isPrimaryKey: true,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
-                    defaultValue: "gen_random_uuid()",
+                    defaultValue: 'gen_random_uuid()',
                     foreignKey: null
                 },
            uid:
                 {
-                    columnName: "uid",
-                    attributeName: "_uid",
+                    columnName: 'uid',
+                    attributeName: '_uid',
                     isPrimaryKey: false,
-                    dataType: "text",
+                    dataType: 'text',
                     isNullable: false,
                     defaultValue: null,
                     foreignKey: null
                 },
            name:
                 {
-                    columnName: "name",
-                    attributeName: "_name",
+                    columnName: 'name',
+                    attributeName: '_name',
                     isPrimaryKey: false,
-                    dataType: "text",
+                    dataType: 'text',
                     isNullable: true,
                     defaultValue: null,
                     foreignKey: null
                 },
            created_at:
                 {
-                    columnName: "created_at",
-                    attributeName: "_createdAt",
+                    columnName: 'created_at',
+                    attributeName: '_createdAt',
                     isPrimaryKey: false,
-                    dataType: "timestamp with time zone",
+                    dataType: 'timestamp with time zone',
                     isNullable: false,
-                    defaultValue: "now()",
+                    defaultValue: 'now()',
                     foreignKey: null
                 },
            updated_at:
                 {
-                    columnName: "updated_at",
-                    attributeName: "_updatedAt",
+                    columnName: 'updated_at',
+                    attributeName: '_updatedAt',
                     isPrimaryKey: false,
-                    dataType: "timestamp with time zone",
+                    dataType: 'timestamp with time zone',
                     isNullable: false,
-                    defaultValue: "now()",
+                    defaultValue: 'now()',
                     foreignKey: null
                 }
         };
@@ -107,7 +108,6 @@ export class CoreAgentAgent extends DbObject
 
         this._updatedAt = null;
         this.__updatedAt = null;
-
     }
 
     get uuid()
@@ -160,14 +160,57 @@ export class CoreAgentAgent extends DbObject
         this._updatedAt = updatedAt;
     }
 
+    async getAgentAccounts()
+    {
+        const { AgentAccount } = await import('../../../app/db/models/AgentAccount.js');
+        const accounts = new AgentAccount(this._connectionUid);
+        const found = await accounts.search('"agent_uuid" = $1', [this.uuid]);
+
+        if (!found)
+        {
+            return null;
+        }
+
+        return accounts;
+    }
+
+    async getAgentBrowserExtensionUsers()
+    {
+        const { AgentBrowserExtensionUser } = await import('../../../app/db/models/AgentBrowserExtensionUser.js');
+        const browserExtensionUsers = new AgentBrowserExtensionUser(this._connectionUid);
+        const found = await browserExtensionUsers.search('"agent_uuid" = $1', [this.uuid]);
+
+        if (!found)
+        {
+            return null;
+        }
+
+        return browserExtensionUsers;
+    }
+
+    async getAgentCalendarSchedules()
+    {
+        const calendarSchedules = new AgentCalendarSchedule(this._connectionUid);
+        const found = await calendarSchedules.search('"agent_uuid" = $1', [this.uuid]);
+
+        if (!found)
+        {
+            return null;
+        }
+
+        return calendarSchedules;
+    }
+
     async getAgentFiles()
     {
         const files = new AgentFile(this._connectionUid);
         const found = await files.search('"agent_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return files;
     }
 
@@ -175,10 +218,12 @@ export class CoreAgentAgent extends DbObject
     {
         const memorys = new AgentMemory(this._connectionUid);
         const found = await memorys.search('"agent_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return memorys;
     }
 
@@ -186,11 +231,12 @@ export class CoreAgentAgent extends DbObject
     {
         const streams = new AgentStream(this._connectionUid);
         const found = await streams.search('"agent_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return streams;
     }
-
 }

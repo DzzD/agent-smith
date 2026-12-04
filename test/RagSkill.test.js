@@ -63,8 +63,6 @@ test('RagSkill configures the RAG MCP connection from url and bearer', () =>
   assert.equal(skill.accessToken, 'test-bearer');
   assert.equal(skill.timeout, 360000);
   assert.equal(skill.reconnectDelayMs, 1000);
-  assert.equal(skill.maxInlineBlocksChars, 52500);
-  assert.equal(skill.toolValueMaxChar, 52500);
   assert.match(skill.usage, /document_search/);
   assert.match(skill.usage, /semanticQuery must express the complete meaning and intent of the user's request in natural language/);
   assert.match(skill.usage, /lexicalQuery must contain the discriminating terms expected to appear literally in the source documents/);
@@ -82,39 +80,21 @@ test('RagSkill configures the RAG MCP connection from url and bearer', () =>
   assert.match(skill.usage, /Never calculate, normalize, modify, validate, estimate, expand, shrink, or replace highlight coordinates/);
 });
 
-test('RagSkill supports a skill-specific tool result size limit', async () =>
-{
-  const skill = new RagSkill({
-    url: 'http://127.0.0.1:3100/mcp',
-    bearer: 'test-bearer',
-    toolValueMaxChar: 30000,
-  });
-  const result = { content: 'A'.repeat(25000) };
-
-  const parsedResult = await skill._parseToolValue(result, 'rag-call', [], 'stream-1', 'results', {});
-
-  assert.equal(skill.toolValueMaxChar, 30000);
-  assert.equal(skill.maxInlineBlocksChars, 30000);
-  assert.deepEqual(parsedResult, result);
-});
-
-test('RagSkill externalizes tool results above its skill-specific limit', async () =>
+test('RagSkill keeps or externalizes tool results according to the agent inline budget', async () =>
 {
   const storedFiles = [];
-  const skill = new RagSkill({
-    url: 'http://127.0.0.1:3100/mcp',
-    bearer: 'test-bearer',
-    toolValueMaxChar: 30000,
+  const agent = new Agent({ inlineToolMaxSize: 30_000 });
+  const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer' });
+  agent.registerSkill(skill);
+  agent.skills.set('TempFileManagerSkill', {
+    async temp_file_remove() {},
+    async temp_file_create(file) { storedFiles.push({ file, data: null }); },
+    async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
   });
-  skill.agent = {
-    skills: new Map([['TempFileManagerSkill', {
-      async temp_file_remove() {},
-      async temp_file_create(file) { storedFiles.push({ file, data: null }); },
-      async appendBuffer(file) { storedFiles.at(-1).data = file.data; },
-    }]]),
-  };
+  const result = { content: 'A'.repeat(25_000) };
+  assert.deepEqual(await skill._parseToolValue(result, 'small', [], 'stream-1'), result);
 
-  const parsedResult = await skill._parseToolValue({ content: 'A'.repeat(31000) }, 'rag-call', [], 'stream-1', 'results', {});
+  const parsedResult = await skill._parseToolValue({ content: 'A'.repeat(31_000) }, 'rag-call', [], 'stream-1');
 
   assert.equal(parsedResult.storedInTempFile, true);
   assert.equal(parsedResult.tempFileName, 'internal/tool/results/rag-call/response.json');
@@ -266,6 +246,7 @@ test('RagSkill leaves page image retrieval to document_get', async () =>
       ],
     };
   };
+  new Agent().registerSkill(skill);
 
   const result = await skill._processMcpToolResult('document_search', {
     structuredContent: {
@@ -288,6 +269,7 @@ test('RagSkill accepts nested document_search pages without blocks', async () =>
     bearer: 'test-bearer',
     tempFileManagerSkill: { async createFile() {} },
   });
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('document_search', {
     structuredContent: {
       documents: [{
@@ -353,6 +335,7 @@ test('RagSkill accepts a successful document_add result without page files', asy
     bearer: 'test-bearer',
     tempFileManagerSkill: { async createFile() {} },
   });
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('document_add', {
     content: [{ type: 'text', text: 'Document added and indexed.' }],
     temporaryFiles: [{ tempFileName: 'legacy/file.json' }],
@@ -376,6 +359,7 @@ test('RagSkill stores document_get files in TempFileManagerSkill', async () =>
     },
   };
   const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill });
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('document_get', {
     structuredContent: {
       documentUuid: 'document-1',
@@ -412,6 +396,7 @@ test('RagSkill stores page_highlight images and exposes their temporary file nam
     },
   };
   const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill });
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('page_highlight', {
     structuredContent: {
       pages: [{
@@ -441,6 +426,7 @@ test('RagSkill stores highlighted pages without document UUID under distinct pag
   const createdFiles = [];
   const tempFileManagerSkill = { async createFile(file) { createdFiles.push(file); } };
   const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill });
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('page_highlight', {
     structuredContent: {
       pages: [
@@ -472,6 +458,7 @@ test('RagSkill stores files returned for multiple documents', async () =>
   const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill });
   const firstBlocks = { type: 'page', x: 0, y: 0, width: 100, height: 200, children: [] };
   const secondBlocks = { type: 'page', x: 0, y: 0, width: 300, height: 400, children: [] };
+  new Agent().registerSkill(skill);
 
   const result = await skill._processMcpToolResult('document_get', {
     structuredContent: {
@@ -525,6 +512,7 @@ test('RagSkill returns compact document_get page blocks inline when the complete
         { type: 'text', content: '<Direction>', x: 20, y: 30, width: 200, height: 40, source: 'ocr', confidence: 0.9 },
       ] },
   ] };
+  new Agent().registerSkill(skill);
   const result = await skill._processMcpToolResult('document_get', {
     structuredContent: { documentUuid: 'document-1', name: 'report.pdf', pages: [{ pageNumber: 2, blocks }] },
     content: [{ type: 'image', mimeType: 'image/png', data: Buffer.from('PNG').toString('base64') }],
@@ -551,8 +539,8 @@ test('RagSkill stores page blocks when their response exceeds the configured inl
     url: 'http://127.0.0.1:3100/mcp',
     bearer: 'test-bearer',
     tempFileManagerSkill,
-    maxInlineBlocksChars: 100,
   });
+  new Agent({ inlineToolMaxSize: 100 }).registerSkill(skill);
   const blocks = { type: 'page', x: 0, y: 0, width: 100, height: 100, children: [
     { type: 'text', content: 'A'.repeat(100), x: 0, y: 0, width: 100, height: 20 },
   ] };
@@ -562,7 +550,6 @@ test('RagSkill stores page blocks when their response exceeds the configured inl
     content: [],
   }, {}, { streamId: 'stream-1' });
 
-  assert.equal(skill.maxInlineBlocksChars, 100);
   assert.equal(createdFiles[0].tempFileName, 'rag/document-1/report.pdf-page-1-blocks.json');
   assert.equal(result.structuredContent.pages[0].blocks, undefined);
   assert.equal(result.structuredContent.pages[0].blocksTempFileName, 'rag/document-1/report.pdf-page-1-blocks.json');
@@ -578,13 +565,13 @@ test('RagSkill measures the complete response before externalizing unindented mu
   const responseBlocks = [{ type: 'page', children: [{ type: 'text', content: 'é' }] }];
   const serializedResponseBlocks = JSON.stringify(responseBlocks, null, 2)
     .replace(/^[ \t]+/gm, '');
-  const unindentedSize = Buffer.byteLength(serializedResponseBlocks, 'utf8');
+  const unindentedSize = serializedResponseBlocks.length;
   const skill = new RagSkill({
     url: 'http://127.0.0.1:3100/mcp',
     bearer: 'test-bearer',
     tempFileManagerSkill,
-    maxInlineBlocksChars: unindentedSize + 1,
   });
+  new Agent({ inlineToolMaxSize: unindentedSize + 1 }).registerSkill(skill);
 
   const result = await skill._processMcpToolResult('document_get', {
     structuredContent: { documentUuid: 'document-1', name: 'report.pdf', description: 'A'.repeat(100), pages: [{ pageNumber: 1, blocks }] },
@@ -605,9 +592,8 @@ test('RagSkill ignores returned file payloads when deciding whether to externali
 {
   const createdFiles = [];
   const tempFileManagerSkill = { async createFile(file) { createdFiles.push(file); } };
-  const skill = new RagSkill({
-    url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill, maxInlineBlocksChars: 1000,
-  });
+  const skill = new RagSkill({ url: 'http://127.0.0.1:3100/mcp', bearer: 'test-bearer', tempFileManagerSkill });
+  new Agent({ inlineToolMaxSize: 1_000 }).registerSkill(skill);
   const blocks = { type: 'page', pageMinX: 0, pageMinY: 0, pageMaxX: 10, pageMaxY: 10, children: [] };
   const result = await skill._processMcpToolResult('document_get', {
     structuredContent: { pages: [{ documentUuid: 'document-1', documentName: 'report.pdf', pageNumber: 1, blocks }] },

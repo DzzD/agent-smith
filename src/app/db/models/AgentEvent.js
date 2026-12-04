@@ -11,7 +11,7 @@ import { CoreAgentEvent } from '../../../core/db/models/CoreAgentEvent.js';
 
 export class AgentEvent extends CoreAgentEvent
 {
-	static async chromeHistory(streamUuid, before)
+	static async browserExtensionHistory(streamUuid, before)
 	{
 		const event = new AgentEvent();
 		const messages = [];
@@ -26,9 +26,10 @@ export class AgentEvent extends CoreAgentEvent
 				const { data } = event;
 				messages.push({
 					sequence: String(event.sequence), type: event.type,
-					message: this.#chromeHistoryText(data.data), url: this.#chromeHistoryText(data.url),
-					format: this.#chromeHistoryText(data.dataType), attachments: data.attachments ?? null,
-					messageId: this.#chromeHistoryText(data.messageId), parentMessageId: this.#chromeHistoryText(data.parentMessageId),
+					message: this.#browserExtensionHistoryText(data.data), url: this.#browserExtensionHistoryText(data.url),
+					format: this.#browserExtensionHistoryText(data.dataType), attachments: data.attachments ?? null,
+					messageId: this.#browserExtensionHistoryText(data.messageId), parentMessageId: this.#browserExtensionHistoryText(data.parentMessageId),
+					...(data.metadata?.origin ? { metadata: { origin: data.metadata.origin } } : {}),
 				});
 			}
 			return { messages: messages.reverse() };
@@ -39,14 +40,15 @@ export class AgentEvent extends CoreAgentEvent
 		}
 	}
 
-	static #chromeHistoryText(value)
+	static #browserExtensionHistoryText(value)
 	{
 		return value == null ? null : typeof value === 'string' ? value : JSON.stringify(value);
 	}
 
-	async save(...args)
+	async save(forceInsert = false)
 	{
-		const result = await super.save(...args);
+		const result = await super.save(forceInsert);
+		if (!result) return result;
 		const files = await this.getAgentFiles();
 
 		if (files)

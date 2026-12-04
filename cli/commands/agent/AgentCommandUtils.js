@@ -1,40 +1,43 @@
-export function parseOptions(argv = [])
+export class AgentCommandUtils
 {
-  const options = {};
-
-  for (let index = 0; index < argv.length; index++)
+  static parseOptions(argv = [])
   {
-    const current = argv[index];
+    const options = {};
 
-    if (!current.startsWith('--'))
+    for (let index = 0; index < argv.length; index++)
     {
-      continue;
+      const current = argv[index];
+
+      if (!current.startsWith('--'))
+      {
+        continue;
+      }
+
+      const key = current.slice(2);
+      const next = argv[index + 1];
+
+      if (next === undefined || next.startsWith('--'))
+      {
+        options[key] = true;
+        continue;
+      }
+
+      options[key] = next;
+      index++;
     }
 
-    const key = current.slice(2);
-    const next = argv[index + 1];
+    return options;
+  }
 
-    if (next === undefined || next.startsWith('--'))
+  static requiredOption(options, key)
+  {
+    const value = String(options[key] ?? '').trim();
+
+    if (!value)
     {
-      options[key] = true;
-      continue;
+      throw new Error(`missing_required_option:${key}`);
     }
 
-    options[key] = next;
-    index++;
+    return value;
   }
-
-  return options;
-}
-
-export function requiredOption(options, key)
-{
-  const value = String(options[key] ?? '').trim();
-
-  if (!value)
-  {
-    throw new Error(`missing_required_option:${key}`);
-  }
-
-  return value;
 }

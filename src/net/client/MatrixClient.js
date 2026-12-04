@@ -29,6 +29,7 @@ export class MatrixClient
     this.accessToken = accessToken;
     this.deviceId = deviceId;
     this.storagePath = storagePath;
+    this.hideProfile = false;
     this.client = null;
     this.typingStreams = new Map();
     this.autoAcceptInvites = false;
@@ -131,6 +132,11 @@ export class MatrixClient
     return await this.client.getAccountData(normalizedType);
   }
 
+  async setProfileHidden(hidden = true)
+  {
+    return await this.putAccountData({ hide_profile: hidden }, 'im.vector.hide_profile');
+  }
+
   async connect()
   {
     if (!this.accessToken)
@@ -144,6 +150,11 @@ export class MatrixClient
     }
 
     this.client = this.createMatrixClient(this.accessToken, this.matrixServerUrl);
+
+    if (this.hideProfile)
+    {
+      await this.setProfileHidden();
+    }
 
     try
     {
@@ -385,6 +396,35 @@ export class MatrixClient
     return await this.setPinnedMessages(roomId, []);
   }
 
+  async listStreams()
+  {
+    const response = await this.client.doRequest('GET', '/_matrix/client/v3/joined_rooms', null, null);
+    const ownUserId = await this.getUserId();
+    return await Promise.all(response.joined_rooms.map(async (streamId) =>
+    {
+      try
+      {
+        const { name } = await this.client.getRoomStateEvent(streamId, 'm.room.name', '');
+        if (name?.trim())
+        {
+          return { streamId, label: name };
+        }
+      }
+      catch (error)
+      {
+        if (error?.body?.errcode !== 'M_NOT_FOUND' && error?.errcode !== 'M_NOT_FOUND')
+        {
+          throw error;
+        }
+      }
+
+      const users = await this.listRoomUsers(streamId);
+      const peers = users.filter(({ userId }) => userId !== ownUserId);
+      const label = users.length === 2 && peers.length === 1 ? peers[0].name : null;
+      return { streamId, label };
+    }));
+  }
+
   async listRoomUsers(roomId)
   {
     if (!roomId)
@@ -469,11 +509,12 @@ export class MatrixClient
     return null;
   }
 
-  async sendMessage(roomId, message, formatted = true)
+  async sendMessage(roomId, message, formatted = true, metadata)
   {
     const payload = {
       msgtype: 'm.text',
       body: message,
+      ...(metadata ? { 'fr.asp.agent_smith.metadata': metadata } : {}),
     };
 
     if (formatted)
@@ -492,11 +533,12 @@ export class MatrixClient
     return result;
   }
 
-  async sendNotice(roomId, message, formatted = true)
+  async sendNotice(roomId, message, formatted = true, metadata)
   {
     const payload = {
       msgtype: 'm.notice',
       body: message,
+      ...(metadata ? { 'fr.asp.agent_smith.metadata': metadata } : {}),
     };
 
     if (formatted)
@@ -515,11 +557,12 @@ export class MatrixClient
     return result;
   }
 
-  async sendReply(roomId, eventId, message, formatted = true)
+  async sendReply(roomId, eventId, message, formatted = true, metadata)
   {
     const payload = {
       msgtype: 'm.text',
       body: message,
+      ...(metadata ? { 'fr.asp.agent_smith.metadata': metadata } : {}),
       'm.relates_to': {
         'm.in_reply_to': {
           event_id: eventId,

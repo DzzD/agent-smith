@@ -15,10 +15,9 @@ export class McpSkill extends AgentSkill
     timeout = 30000,
     reconnectDelayMs = 10000,
     description = null,
-    toolValueMaxChar = 20000,
   } = {})
   {
-    super({ toolValueMaxChar });
+    super();
 
     this._name = this._normalizeRequiredString(name, 'name');
     this.endpoint = this._normalizeEndpoint(endpoint);
@@ -79,6 +78,11 @@ export class McpSkill extends AgentSkill
     return `${toolNameReadable} (${toolArgsReadable})`;
   }
 
+  getRuntimeStreamId(streamId, agentInput)
+  {
+    return this.loadOnDemand && agentInput ? JSON.stringify([agentInput.source, streamId]) : streamId;
+  }
+
   isInitialized(streamId = undefined)
   {
     if (typeof streamId !== 'string' || !streamId.trim())
@@ -115,7 +119,7 @@ export class McpSkill extends AgentSkill
 
   async load(context = {})
   {
-    const streamId = this._resolveStreamId({}, context, 'load');
+    const streamId = this.getRuntimeStreamId(this._resolveStreamId({}, context, 'load'), context.agentInput);
     const refresh = context?.refresh === true;
     const state = this._getOrCreateStreamState(streamId);
 
@@ -178,7 +182,7 @@ export class McpSkill extends AgentSkill
       return await super.execute(toolName, args, context);
     }
 
-    const streamId = this._resolveStreamId({}, context, 'execute');
+    const streamId = this.getRuntimeStreamId(this._resolveStreamId({}, context, 'execute'), context.agentInput);
     const state = this.streamStates.get(streamId);
 
     if (!state)
@@ -193,7 +197,7 @@ export class McpSkill extends AgentSkill
       throw new Error(`Unsupported tool: ${toolName}`);
     }
 
-    this._validateToolArgs(exposedTool, args);
+    args = this._validateToolArgs(exposedTool, args);
 
     const mappedToolName = state.toolNameMap.get(toolName);
 
@@ -841,38 +845,6 @@ export class McpSkill extends AgentSkill
       || message.includes('enotfound')
       || message.includes('socket')
       || message.includes('request timeout');
-  }
-
-  _validateToolArgs(tool, args)
-  {
-    const parameters = tool?.parameters ?? {};
-    const properties = parameters?.properties ?? {};
-    const required = Array.isArray(parameters?.required) ? parameters.required : [];
-    const additionalProperties = parameters?.additionalProperties;
-
-    if (!args || typeof args !== 'object' || Array.isArray(args))
-    {
-      throw new Error(`Invalid arguments for tool "${tool?.name}": expected a JSON object.`);
-    }
-
-    for (const requiredKey of required)
-    {
-      if (!(requiredKey in args))
-      {
-        throw new Error(`Invalid call to tool "${tool?.name}": missing required argument "${requiredKey}".`);
-      }
-    }
-
-    if (additionalProperties === false)
-    {
-      for (const key of Object.keys(args))
-      {
-        if (!(key in properties))
-        {
-          throw new Error(`Invalid call to tool "${tool?.name}": unexpected argument "${key}".`);
-        }
-      }
-    }
   }
 
   _extractServerInstructions(initializeResult)

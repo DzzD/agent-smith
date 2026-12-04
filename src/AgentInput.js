@@ -46,9 +46,13 @@ export class AgentInput
     console.log(`Starting task for stream ID ${streamId}`);
   }
 
-  async startSubTask(streamId, label, taskUid = '')
+  async startSubTask(streamId, label, taskUid = '', progressLabel = '')
   {
     console.log(`Subtask start for stream ID ${streamId} [${taskUid || 'no-task-uid'}]: ${label || ''}`);
+  }
+
+  async updateSubTaskLabel(streamId, label, taskUid)
+  {
   }
 
   async endSubTask(streamId, taskUid = '', status = 'success', cost = null)

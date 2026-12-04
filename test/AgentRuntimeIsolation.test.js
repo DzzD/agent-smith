@@ -25,6 +25,41 @@ class RuntimeTestInput extends AgentInput
   }
 }
 
+test('lists registered communication sources once, even without message history', async () =>
+{
+  const agent = new RuntimeTestAgent();
+  const toolName = 'agent_communication_list_sources';
+  const skill = agent.findSkillByToolName(toolName);
+  assert.deepEqual(await skill.execute(toolName), { sources: [] });
+
+  for (const source of ['matrix', 'browser_extension', 'webchat', 'whatsapp', 'browser_extension'])
+  {
+    agent.registerInput(new RuntimeTestInput(source));
+  }
+
+  assert.deepEqual(await skill.execute(toolName), { sources: ['matrix', 'browser_extension', 'webchat', 'whatsapp'] });
+});
+
+test('exposes the current server instant and applies the requested time zone', async () =>
+{
+  const agent = new Agent({ timeZone: 'Asia/Tokyo' });
+  const toolName = 'agent_get_current_time';
+  const skill = agent.findSkillByToolName(toolName);
+  const before = Date.now();
+  const result = await skill.execute(toolName, { timeZone: 'Europe/Paris' });
+  const instant = Date.parse(result.utc);
+  assert.ok(instant >= before && instant <= Date.now());
+  assert.equal(result.timeZone, 'Europe/Paris');
+  assert.match(result.local, /\+0[12]:00$/);
+  assert.equal(Date.parse(result.local), Math.floor(instant / 1000) * 1000);
+  const defaultResult = await skill.execute(toolName);
+  assert.equal(defaultResult.timeZone, 'Asia/Tokyo');
+  assert.match(defaultResult.local, /\+09:00$/);
+  assert.match(agent.startContextPrompt, /default time zone is Asia\/Tokyo/);
+  assert.throws(() => new Agent({ timeZone: 'Invalid/Zone' }), /IANA time zone/);
+  await assert.rejects(skill.execute(toolName, { timeZone: 'Invalid/Zone' }), /valid IANA time zone/);
+});
+
 test('isolates equal stream ids across channels', async () =>
 {
   const agent = new RuntimeTestAgent();

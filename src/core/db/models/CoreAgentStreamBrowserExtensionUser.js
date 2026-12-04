@@ -1,4 +1,4 @@
-/**
+﻿/**
  * AppCoreJS Framework
  * GENERATED PROJECT CORE MODEL
  * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
@@ -9,17 +9,16 @@
  */
 
 import { DbObject } from '../../../app/db/DbObject.js';
-import { AgentChromeUser } from '../../../app/db/models/AgentChromeUser.js';
 import { AgentStream } from '../../../app/db/models/AgentStream.js';
 
-export class CoreAgentStreamChromeUser extends DbObject
+export class CoreAgentStreamBrowserExtensionUser extends DbObject
 {
     _streamUuid;
-    _chromeUserUuid;
+    _agentAccountUuid;
     _agentUuid;
     _title;
     __streamUuid;
-    __chromeUserUuid;
+    __agentAccountUuid;
     __agentUuid;
     __title;
 
@@ -30,46 +29,46 @@ export class CoreAgentStreamChromeUser extends DbObject
 
         this._databaseName = 'agent_smith';
         this._schema = 'public';
-        this._tableName = 'stream_chrome_user';
+        this._tableName = 'stream_browser_extension_user';
 
         this._fields =
         {
            stream_uuid:
                 {
-                    columnName: "stream_uuid",
-                    attributeName: "_streamUuid",
+                    columnName: 'stream_uuid',
+                    attributeName: '_streamUuid',
                     isPrimaryKey: true,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: "public.stream.agent_uuid"
+                    foreignKey: 'public.stream.agent_uuid'
                 },
-           chrome_user_uuid:
+           agent_account_uuid:
                 {
-                    columnName: "chrome_user_uuid",
-                    attributeName: "_chromeUserUuid",
+                    columnName: 'agent_account_uuid',
+                    attributeName: '_agentAccountUuid',
                     isPrimaryKey: false,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: "public.chrome_user.agent_uuid"
+                    foreignKey: 'public.agent_account.agent_uuid'
                 },
            agent_uuid:
                 {
-                    columnName: "agent_uuid",
-                    attributeName: "_agentUuid",
+                    columnName: 'agent_uuid',
+                    attributeName: '_agentUuid',
                     isPrimaryKey: false,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: "public.chrome_user.agent_uuid"
+                    foreignKey: 'public.agent_account.agent_uuid'
                 },
            title:
                 {
-                    columnName: "title",
-                    attributeName: "_title",
+                    columnName: 'title',
+                    attributeName: '_title',
                     isPrimaryKey: false,
-                    dataType: "text",
+                    dataType: 'text',
                     isNullable: true,
                     defaultValue: null,
                     foreignKey: null
@@ -83,15 +82,14 @@ export class CoreAgentStreamChromeUser extends DbObject
         this._streamUuid = null;
         this.__streamUuid = null;
 
-        this._chromeUserUuid = null;
-        this.__chromeUserUuid = null;
+        this._agentAccountUuid = null;
+        this.__agentAccountUuid = null;
 
         this._agentUuid = null;
         this.__agentUuid = null;
 
         this._title = null;
         this.__title = null;
-
     }
 
     get streamUuid()
@@ -104,14 +102,24 @@ export class CoreAgentStreamChromeUser extends DbObject
         this._streamUuid = streamUuid;
     }
 
-    get chromeUserUuid()
+    get agentAccountUuid()
     {
-        return this._chromeUserUuid;
+        return this._agentAccountUuid;
     }
 
-    set chromeUserUuid(chromeUserUuid)
+    set agentAccountUuid(agentAccountUuid)
     {
-        this._chromeUserUuid = chromeUserUuid;
+        this._agentAccountUuid = agentAccountUuid;
+    }
+
+    get browserExtensionUserUuid()
+    {
+        return this._agentAccountUuid;
+    }
+
+    set browserExtensionUserUuid(browserExtensionUserUuid)
+    {
+        this._agentAccountUuid = browserExtensionUserUuid;
     }
 
     get agentUuid()
@@ -134,40 +142,42 @@ export class CoreAgentStreamChromeUser extends DbObject
         this._title = title;
     }
 
-    async getAgentChromeUser()
+    async getAgentAccount()
     {
-        const chromeUser = new AgentChromeUser(this._connectionUid);
-        const found = await chromeUser.search('"agent_uuid" = $1', [this.agentUuid]);
-        if(!found)
+        const { AgentAccount } = await import('../../../app/db/models/AgentAccount.js');
+        const account = new AgentAccount(this._connectionUid);
+        const found = await account.search('"uuid" = $1', [this.agentAccountUuid]);
+
+        if (!found)
         {
             return null;
         }
-        await chromeUser.next();
-        return chromeUser;
+
+        await account.next();
+        return account;
     }
 
-    async getAgentChromeUser2()
+    async getAgentBrowserExtensionUser()
     {
-        const chromeUser = new AgentChromeUser(this._connectionUid);
-        const found = await chromeUser.search('"agent_uuid" = $1', [this.chromeUserUuid]);
-        if(!found)
-        {
-            return null;
-        }
-        await chromeUser.next();
-        return chromeUser;
+        return await this.getAgentAccount();
+    }
+
+    async getAgentBrowserExtensionUser2()
+    {
+        return await this.getAgentAccount();
     }
 
     async getAgentStream()
     {
         const stream = new AgentStream(this._connectionUid);
-        const found = await stream.search('"agent_uuid" = $1', [this.streamUuid]);
-        if(!found)
+        const found = await stream.search('"uuid" = $1', [this.streamUuid]);
+
+        if (!found)
         {
             return null;
         }
+
         await stream.next();
         return stream;
     }
-
 }

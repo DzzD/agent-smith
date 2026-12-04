@@ -16,18 +16,16 @@ import { DbQueryAgentStream } from '../../app/db/queries/DbQueryAgentStream.js';
 import { DbQueryAgentFiles } from '../../app/db/queries/DbQueryAgentFiles.js';
 import { DbQueryAgentFileContent } from '../../app/db/queries/DbQueryAgentFileContent.js';
 
-const tempFileNameDescription = 'File name with extension. Can include logical folders using "/", for example "reports/output.txt".';
-const permanentFileErrorMessage = 'This file is permanent and cant be modifeid, make a copy usng temp_file_save_as if you want a modified version of this file';
-
 export class TempFileManagerSkill extends AgentSkill
 {
-  constructor({ maxFileReadChars = 20000 } = {})
+  static #tempFileNameDescription = 'File name with extension. Can include logical folders using "/", for example "reports/output.txt".';
+  static #permanentFileErrorMessage = 'This file is permanent and cant be modifeid, make a copy usng temp_file_save_as if you want a modified version of this file';
+
+  constructor()
   {
     super();
 
-    this.maxFileReadChars = maxFileReadChars;
-
-    this.description = `Provides functions to create, read, modify, organize, list, search, and remove files using logical directory paths. Reads are limited to ${this.maxFileReadChars} characters per call. Large amounts of content can be processed across multiple tool calls.`;
+    this.description = 'Creates, reads, edits, lists, searches and removes files using logical paths. Large reads are paginated.';
 
     this.tools = [
       {
@@ -39,7 +37,7 @@ export class TempFileManagerSkill extends AgentSkill
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             mimeType: {
               type: 'string',
@@ -71,7 +69,7 @@ export class TempFileManagerSkill extends AgentSkill
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
           },
           required: ['tempFileName'],
@@ -106,13 +104,14 @@ export class TempFileManagerSkill extends AgentSkill
       {
         type: 'function',
         name: 'temp_file_read',
-        description: `Reads a file as UTF-8 text. Binary data containing NUL bytes is returned as a safe hexadecimal preview. Reads exceeding ${this.maxFileReadChars} characters are automatically paginated; reuse nextReadArguments until truncated is false. Optionally includes absolute line numbers.`,
+        description: 'Reads a file as UTF-8 text with optional absolute line numbers. Binary data containing NUL bytes gets a hexadecimal preview.'
+          + ' When paginated, reuse nextReadArguments until truncated is false.',
         parameters: {
           type: 'object',
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             encoding: {
               type: 'string',
@@ -155,7 +154,7 @@ export class TempFileManagerSkill extends AgentSkill
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             content: {
               type: 'string',
@@ -182,7 +181,7 @@ export class TempFileManagerSkill extends AgentSkill
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             diff: {
               type: 'string',
@@ -202,7 +201,7 @@ export class TempFileManagerSkill extends AgentSkill
           properties: {
             tempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             startLine: {
               type: 'integer',
@@ -222,7 +221,7 @@ export class TempFileManagerSkill extends AgentSkill
       {
         type: 'function',
         name: 'temp_file_search',
-        description: `Searches text files with a JavaScript regular expression and returns matching lines. Returned content is limited to ${this.maxFileReadChars} characters per call.`,
+        description: 'Searches text files with a JavaScript regular expression. Large results may be returned as a temporary file.',
         parameters: {
           type: 'object',
           properties: {
@@ -271,7 +270,7 @@ export class TempFileManagerSkill extends AgentSkill
             },
             outputTempFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
             mimeType: {
               type: 'string',
@@ -308,7 +307,7 @@ export class TempFileManagerSkill extends AgentSkill
             },
             outputFileName: {
               type: 'string',
-              description: tempFileNameDescription,
+              description: TempFileManagerSkill.#tempFileNameDescription,
             },
           },
           required: ['inputFileName', 'outputFileName'],
@@ -396,7 +395,7 @@ export class TempFileManagerSkill extends AgentSkill
 
   processToolData(toolName)
   {
-    return !['temp_file_list', 'temp_file_read', 'temp_file_search'].includes(toolName);
+    return !['temp_file_list', 'temp_file_read'].includes(toolName);
   }
 
 
@@ -414,7 +413,7 @@ export class TempFileManagerSkill extends AgentSkill
     - Use temp_file_convert_html_to_text to convert an HTML attachment or file to plain text before reading it with temp_file_read.
 
     Read limits:
-    - Reads exceeding ${this.maxFileReadChars} characters are automatically paginated.
+    - Reads exceeding the output budget are automatically paginated.
     - Follow nextReadArguments unchanged until truncated is false.
 
     Reading large files:
@@ -839,63 +838,36 @@ export class TempFileManagerSkill extends AgentSkill
         const hexadecimal = [...previewBytes].map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ');
         const ascii = [...previewBytes].map((byte) => byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.').join('');
         content = `Binary data preview:\n${hexadecimal}\nASCII: ${ascii}`;
-        lineCount = null;
+        const preview = pagination || hasImplicitEndLine
+          ? { content, truncated: false, startLine: firstLineNumber, endLine: lastLineNumber, totalLineCount: null, nextReadArguments: null }
+          : content;
+        if (!applyLimit || this.agent.fitsReadingToolResult(preview, context)) return preview;
+        throw new Error('The read budget cannot fit the binary preview.');
       }
-      else if (applyLimit && content.length > this.maxFileReadChars)
+
+      const page = (size) =>
       {
-        if (renderedLines[0].length > this.maxFileReadChars)
-        {
-          throw new Error(
-            `A single line in "${normalizedTempFileName}" exceeds the ${this.maxFileReadChars}-character read limit; ` +
-            'pagination by lines is impossible. Use temp_file_search or a specialized tool.'
-          );
-        }
-
-        let pageLength = 0;
-        let pageLineCount = 0;
-
-        for (const line of renderedLines)
-        {
-          const nextLength = pageLength + (pageLineCount > 0 ? 1 : 0) + line.length;
-
-          if (nextLength > this.maxFileReadChars)
-          {
-            break;
-          }
-
-          pageLength = nextLength;
-          pageLineCount += 1;
-        }
-
-        const pageEndLine = firstLineNumber + pageLineCount - 1;
-
+        const truncated = size < renderedLines.length;
+        const pageEndLine = truncated ? firstLineNumber + size - 1 : lastLineNumber;
         return {
-          content: renderedLines.slice(0, pageLineCount).join('\n'),
-          truncated: true,
+          content: truncated ? renderedLines.slice(0, size).join('\n') : content,
+          truncated,
           startLine: firstLineNumber,
           endLine: pageEndLine,
           totalLineCount: lineCount,
-          nextReadArguments: {
-            tempFileName: normalizedTempFileName,
-            startLine: pageEndLine + 1,
-            endLine: lastLineNumber,
-            ...(lineNumbers ? { lineNumbers: true } : {}),
-            pagination: true,
-          },
+          nextReadArguments: truncated ? {
+            tempFileName: normalizedTempFileName, startLine: pageEndLine + 1, endLine: lastLineNumber,
+            ...(lineNumbers ? { lineNumbers: true } : {}), pagination: true,
+          } : null,
         };
-      }
+      };
+      const fullResult = pagination || hasImplicitEndLine ? page(renderedLines.length) : content;
+      const fits = result => this.agent.fitsReadingToolResult(result, context);
+      if (!applyLimit || fits(fullResult)) return fullResult;
 
-      if (pagination || hasImplicitEndLine)
-      {
-        return {
-          content,
-          truncated: false,
-          startLine: firstLineNumber,
-          endLine: lastLineNumber,
-          totalLineCount: lineCount,
-          nextReadArguments: null,
-        };
-      }
+      const fit = AgentUtils.largestFittingPrefix(renderedLines.length - 1, size => fits(page(size)));
+      if (fit > 0) return page(fit);
+      throw new Error('A single line exceeds the read budget; pagination by lines is impossible. Use temp_file_search or a specialized tool.');
     }
 
     return content;
@@ -1430,55 +1402,8 @@ export class TempFileManagerSkill extends AgentSkill
     const files = [];
     const grepLines = [];
 
-    let grepLength = 0;
     let totalCount = 0;
     let truncated = false;
-
-    const pushGrepLine = (line) =>
-    {
-      const separatorLength = grepLines.length > 0 ? 1 : 0;
-      const remainingLength = this.maxFileReadChars - grepLength - separatorLength;
-
-      if (remainingLength <= 0)
-      {
-        return false;
-      }
-
-      if (line.length > remainingLength)
-      {
-        grepLines.push(line.slice(0, remainingLength));
-        grepLength += separatorLength + remainingLength;
-        return false;
-      }
-
-      grepLines.push(line);
-      grepLength += separatorLength + line.length;
-
-      return true;
-    };
-
-    const buildJsonResult = (currentFileName = null, currentFileResults = null) =>
-    {
-      const resultFiles = [...files];
-
-      if (currentFileName != null && currentFileResults?.length)
-      {
-        resultFiles.push({
-          tempFileName: currentFileName,
-          count: currentFileResults.length,
-          results: currentFileResults,
-        });
-      }
-
-      return JSON.stringify({
-        name: normalizedName,
-        pattern,
-        flags: regexpFlags,
-        truncated,
-        count: totalCount,
-        files: resultFiles,
-      }, null, 2);
-    };
 
     for (const [tempFileName, file] of matchingFiles)
     {
@@ -1528,27 +1453,12 @@ export class TempFileManagerSkill extends AgentSkill
           };
 
           fileResults.push(result);
-          totalCount++;
-
-          const output = buildJsonResult(tempFileName, fileResults);
-
-          if (output.length > this.maxFileReadChars)
-          {
-            fileResults.pop();
-            totalCount--;
-            truncated = true;
-            break;
-          }
         }
         else
         {
-          let complete = true;
-
           if (contextLines === 0)
           {
-            complete = pushGrepLine(
-              `${tempFileName}:${lineIndex + 1}: ${line}`
-            );
+            grepLines.push(`${tempFileName}:${lineIndex + 1}: ${line}`);
           }
           else
           {
@@ -1562,23 +1472,12 @@ export class TempFileManagerSkill extends AgentSkill
                 ? `${prefix} ${contextBlock[contextIndex] ?? ''}`
                 : `${indent}${contextBlock[contextIndex]}`;
 
-              if (!pushGrepLine(outputLine))
-              {
-                complete = false;
-                break;
-              }
+              grepLines.push(outputLine);
             }
-          }
-
-          totalCount++;
-
-          if (!complete)
-          {
-            truncated = true;
-            break;
           }
         }
 
+        totalCount++;
         if (totalCount >= maxResults)
         {
           truncated = true;
@@ -1853,7 +1752,7 @@ export class TempFileManagerSkill extends AgentSkill
 
     if (file.permanent)
     {
-      throw new Error(permanentFileErrorMessage);
+      throw new Error(TempFileManagerSkill.#permanentFileErrorMessage);
     }
   }
 

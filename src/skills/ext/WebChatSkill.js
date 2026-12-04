@@ -33,6 +33,23 @@ export class WebChatSkill extends AgentSkill
     this.tools = [
       {
         type: 'function',
+        name: 'webchat_list_streams',
+        description: 'Lists authorized WebChat streams and their descriptions when set.',
+        parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      },
+      {
+        type: 'function',
+        name: 'webchat_list_stream_users',
+        description: 'Lists the members of an accessible WebChat stream, including members who have not sent messages.',
+        parameters: {
+          type: 'object',
+          properties: { streamId: { type: 'string', description: 'WebChat stream ID.' } },
+          required: ['streamId'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'send_webchat_message',
         allowRepeat: true,
         description: 'Send a formatted message to a WebChat conversation. Use messageId to send as a reply. Optionally attach files.',
@@ -339,6 +356,16 @@ export class WebChatSkill extends AgentSkill
     // - Normal task processing status is already handled automatically by WebChatInput.
     // - Do not send redundant processing or idle statuses.
 
+  async webchat_list_streams()
+  {
+    return { streams: await this.webChatClient.listStreams() };
+  }
+
+  async webchat_list_stream_users({ streamId })
+  {
+    return { users: await this.webChatClient.listStreamUsers(streamId) };
+  }
+
   async send_webchat_message(args = {}, context = {})
   {
     const callStartedAt = Date.now();
@@ -372,7 +399,10 @@ export class WebChatSkill extends AgentSkill
     //   + `messageLength=${String(effectiveMessage ?? '').length} attachments=${attachments.length}`
     // );
 
-    const result = await this.webChatClient.sendMessage(streamId, effectiveMessage, effectiveFormat, parentMessageId, attachments);
+    const origin = AgentUtils.getMessageOrigin(context, 'webchat', streamId);
+    const result = await this.webChatClient.sendMessage(
+      streamId, effectiveMessage, effectiveFormat, parentMessageId, attachments, ...(origin ? [{ origin }] : []),
+    );
 
     const endTimestampMs = Date.now();
     const endIsoTimestamp = new Date(endTimestampMs).toISOString();
@@ -448,7 +478,10 @@ export class WebChatSkill extends AgentSkill
       : [];
     const attachments = await this.resolveMiniframeAttachmentsForMessage(miniframeHtml, streamId, sourceAttachments, context);
 
-    const result = await this.webChatClient.sendMessage(streamId, miniframeHtml, 'miniframe', parentMessageId, attachments);
+    const origin = AgentUtils.getMessageOrigin(context, 'webchat', streamId);
+    const result = await this.webChatClient.sendMessage(
+      streamId, miniframeHtml, 'miniframe', parentMessageId, attachments, ...(origin ? [{ origin }] : []),
+    );
 
     return {
       ok: true,

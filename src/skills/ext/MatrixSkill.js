@@ -23,15 +23,33 @@ export class MatrixSkill extends AgentSkill
     return true;
   }
 
-  constructor({ matrixClient, autoAcceptInvites = false })
+  constructor({ matrixClient, autoAcceptInvites = false, hideProfile = false })
   {
     super();
     this.matrixClient = matrixClient;
     this.matrixClient.autoAcceptInvites = autoAcceptInvites;
+    this.matrixClient.hideProfile = hideProfile;
 
     this.description = 'Provides functions to send text messages, notices, images, and files via Matrix.';
 
     this.tools = [
+      {
+        type: 'function',
+        name: 'matrix_list_streams',
+        description: 'Lists joined Matrix rooms and their names when set.',
+        parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      },
+      {
+        type: 'function',
+        name: 'matrix_list_stream_users',
+        description: 'Lists joined members of an accessible Matrix room, including members who have not sent messages.',
+        parameters: {
+          type: 'object',
+          properties: { streamId: { type: 'string', description: 'Matrix room ID.' } },
+          required: ['streamId'],
+          additionalProperties: false,
+        },
+      },
       {
         type: 'function',
         name: 'send_matrix_reaction',
@@ -344,6 +362,16 @@ export class MatrixSkill extends AgentSkill
     await matrixInput.pushEvent(event);
   }
 
+  async matrix_list_streams()
+  {
+    return { streams: await this.matrixClient.listStreams() };
+  }
+
+  async matrix_list_stream_users({ streamId })
+  {
+    return { users: await this.matrixClient.listRoomUsers(streamId) };
+  }
+
   async send_matrix_message(args = {}, context = {})
   {
     const roomId = args.roomId;
@@ -353,16 +381,11 @@ export class MatrixSkill extends AgentSkill
     const parentMessageId = normalizedMessageId;
     const message = this.#sanitizeMatrixHtml(deliveredMessage);
 
-    let sendResult;
-
-    if (parentMessageId)
-    {
-      sendResult = await this.matrixClient.sendReply(roomId, parentMessageId, message, true);
-    }
-    else
-    {
-      sendResult = await this.matrixClient.sendMessage(roomId, message, true);
-    }
+    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
+    const metadata = origin ? [{ origin }] : [];
+    const sendResult = parentMessageId
+      ? await this.matrixClient.sendReply(roomId, parentMessageId, message, true, ...metadata)
+      : await this.matrixClient.sendMessage(roomId, message, true, ...metadata);
 
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
 
@@ -392,7 +415,8 @@ export class MatrixSkill extends AgentSkill
     const deliveredMessage = args.message;
     const message = this.#sanitizeMatrixHtml(deliveredMessage);
 
-    const sendResult = await this.matrixClient.sendNotice(roomId, message, true);
+    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
+    const sendResult = await this.matrixClient.sendNotice(roomId, message, true, ...(origin ? [{ origin }] : []));
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
 
     return {

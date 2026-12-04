@@ -69,7 +69,7 @@ export class WebChatClient
     this.#initializeConnectionState();
   }
 
-  async sendMessage(streamId, message, format = 'html', parentMessageId = null, attachments = [])
+  async sendMessage(streamId, message, format = 'html', parentMessageId = null, attachments = [], metadata)
   {
     if (!this.#hasActiveSseConnections())
     {
@@ -93,6 +93,7 @@ export class WebChatClient
           dataBase64: attachment.dataBase64,
         })) : [],
         ...(parentMessageId ? { parentMessageId } : {}),
+        ...(metadata ? { metadata } : {}),
       }),
     });
 
@@ -274,6 +275,43 @@ export class WebChatClient
       action,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  async listStreams()
+  {
+    const response = await fetch(`${this.apiBaseUrl}/streams`, {
+      headers: { Authorization: `Bearer ${this.authToken}` },
+    });
+    const payload = await response.json();
+
+    if (!response.ok || !payload.ok)
+    {
+      throw new Error(payload.error ?? 'Unable to list WebChat streams.');
+    }
+
+    return payload.streams.map(({ streamId, label, description }) => ({ streamId, label: label ?? (description || null) }));
+  }
+
+  async listStreamUsers(streamId)
+  {
+    const response = await fetch(`${this.apiBaseUrl}/commands`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.authToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: '/users', streamId }),
+    });
+    const payload = await response.json();
+
+    if (!response.ok || !payload.ok)
+    {
+      throw new Error(payload.error ?? 'Unable to list WebChat stream users.');
+    }
+
+    if (!Array.isArray(payload.users))
+    {
+      throw new Error('WebChat server does not return structured stream users. Update the WebChat server.');
+    }
+
+    return payload.users;
   }
 
   async getMessageById(streamId, messageId)

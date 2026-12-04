@@ -12,12 +12,12 @@ import { AgentEvent } from './AgentEvent.js';
 
 export class AgentFile extends CoreAgentFile
 {
-  static async chromeAttachment(streamUuid, fileUuid)
+  static async browserExtensionAttachment(streamUuid, fileUuid)
   {
     const file = new AgentFile();
     try
     {
-      await file.search("stream_uuid = $1 AND uuid = $2 AND name LIKE 'chrome/attachments/%'", [streamUuid, fileUuid]);
+      await file.search("stream_uuid = $1 AND uuid = $2 AND (name LIKE 'browser\\_extension/attachments/%' OR name LIKE 'chrome/attachments/%')", [streamUuid, fileUuid]);
       if (!await file.next() || !file.eventUuid) return null;
 
       const event = new AgentEvent();

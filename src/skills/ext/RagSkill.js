@@ -13,8 +13,6 @@ export class RagSkill extends McpSkill
     bearer,
     timeout = 360000,
     tempFileManagerSkill = null,
-     toolValueMaxChar = 15000*3.5 , //env 15k tokens
-    maxInlineBlocksChars = toolValueMaxChar,
   } = {})
   {
     super({
@@ -23,13 +21,11 @@ export class RagSkill extends McpSkill
       accessToken: bearer,
       timeout,
       reconnectDelayMs: 1000,
-      toolValueMaxChar,
       description:
         'Searches the company documentation for authoritative information and retrieves supporting page images or original documents.',
     });
 
     this._tempFileManagerSkill = tempFileManagerSkill;
-    this.maxInlineBlocksChars = maxInlineBlocksChars;
   }
 
   get usage()
@@ -267,10 +263,10 @@ export class RagSkill extends McpSkill
       })) } : {}),
     };
     const { content, temporaryFiles, ...resultWithoutReturnedFiles } = result;
-    const inlineBlocks = Buffer.byteLength(JSON.stringify({
+    const inlineBlocks = AgentUtils.formatToolResult({
       ...resultWithoutReturnedFiles,
       structuredContent: structuredContentWithBlocks,
-    }), 'utf8') < this.maxInlineBlocksChars;
+    }).length <= this.agent.inlineToolMaxSize;
 
     if (Array.isArray(pages))
     {

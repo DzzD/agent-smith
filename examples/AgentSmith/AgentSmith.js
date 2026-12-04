@@ -9,8 +9,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from 'agent-smith';
 import { MatrixInput } from 'agent-smith/inputs/MatrixInput';
-import { ChromeInput } from 'agent-smith/inputs/ChromeInput';
-import { ChromeSkill } from 'agent-smith/skills/ext/ChromeSkill';
+import { BrowserExtensionInput } from 'agent-smith/inputs/BrowserExtensionInput';
+import { CalendarInput } from 'agent-smith/inputs/CalendarInput';
+import { CalendarSkill } from 'agent-smith/skills/ext/CalendarSkill';
+import { TaskInput } from 'agent-smith/inputs/TaskInput';
+import { TaskSkill } from 'agent-smith/skills/ext/TaskSkill';
+import { BrowserExtensionSkill } from 'agent-smith/skills/ext/BrowserExtensionSkill';
 import { MatrixSkill } from 'agent-smith/skills/ext/MatrixSkill';
 import { HttpSkill } from 'agent-smith/skills/ext/HttpSkill';
 import { KrokiDiagramSkill } from 'agent-smith/skills/beta/KrokiDiagramSkill';
@@ -20,7 +24,6 @@ import { BraveSearchSkill } from 'agent-smith/skills/beta/BraveSearchSkill';
 import { OpenApiPdfSkill } from 'agent-smith/skills/beta/OpenApiPdfSkill';
 import { ZipSkill } from 'agent-smith/skills/beta/ZipSkill';
 import { AgentScratchpadSkill } from 'agent-smith/skills/core/AgentScratchpadSkill';
-import { LazyLoadSkill } from 'agent-smith/skills/core/LazyLoadSkill';
 import { OpenAIClientSkill } from 'agent-smith/skills/beta/OpenAIClientSkill';
 import { OpenAiEmbeddingSkill } from 'agent-smith/skills/beta/OpenAiEmbeddingSkill';
 import { MatrixClient } from 'agent-smith/net/client/MatrixClient';
@@ -38,26 +41,35 @@ import { WebChatInput } from 'agent-smith/inputs/WebChatInput';
 import { WebChatSkill } from 'agent-smith/skills/ext/WebChatSkill';
 import { DbManager } from '../../src/app/db/DbManager.js';
 
-const filename = fileURLToPath(import.meta.url);
-const dirname = path.dirname(filename);
-const assetsDirectory = path.resolve(dirname, '../assets');
-const sandboxJavascriptDirectory = fileURLToPath(new URL('../../SandboxJavascript/', import.meta.url));
-
-const sharedEnvPath = fileURLToPath(new URL('../.env', import.meta.url));
-const localEnvPath = fileURLToPath(new URL('./.env', import.meta.url));
-
-if (fs.existsSync(sharedEnvPath))
-{
-  dotenv.config({ path: sharedEnvPath });
-}
-
-if (fs.existsSync(localEnvPath))
-{
-  dotenv.config({ path: localEnvPath, override: true });
-}
-
 export class AgentSmith extends Agent
 {
+  static #dirname = path.dirname(fileURLToPath(import.meta.url));
+  static #assetsDirectory = path.resolve(AgentSmith.#dirname, '../assets');
+  static #sandboxJavascriptDirectory = fileURLToPath(new URL('../../SandboxJavascript/', import.meta.url));
+
+  static
+  {
+    const sharedEnvPath = fileURLToPath(new URL('../.env', import.meta.url));
+    const localEnvPath = fileURLToPath(new URL('./.env', import.meta.url));
+
+    if (fs.existsSync(sharedEnvPath))
+    {
+      dotenv.config({ path: sharedEnvPath });
+    }
+
+    if (fs.existsSync(localEnvPath))
+    {
+      dotenv.config({ path: localEnvPath, override: true });
+    }
+  }
+
+  static #readSizeSetting(value)
+  {
+    const setting = value?.trim();
+    if (!setting) return undefined;
+    return setting.endsWith('%') ? setting : Number(setting);
+  }
+
   get profilePrompt()
   {
     return `
@@ -68,13 +80,16 @@ export class AgentSmith extends Agent
         Context:
         - You interact with users through external communication tools such as Matrix, email, WhatsApp, and other messaging tools.
         - You may receive incoming events from different tools and must use the appropriate tool to reply.
-        - Users never see plain assistant messages. Every user-facing reply, question, progress update, or delivery must go through the tool that matches the active channel.
+        - Users never see plain assistant messages. Use the active channel tool by default, or the destination channel tool for an explicit delivery request.
 
         Your role:
         - Help users clearly and efficiently.
         - Stay factual and never invent information.
 
         Communication rules:
+        - The Browser extension chats use source browser_extension, not WebChat. For an extension destination, call browser_extension_list_streams.
+        - Use the returned streamId with send_browser_extension_message. Never substitute WebChat or guess a destination if no matching chat is listed.
+        - Extension chat discovery and delivery do not require sharing a tab or sending a first message. Tab sharing is only for browser control.
         - Always write user-facing messages in French.
         - Address a single user with "tu" and never "vous".
         - Do not greet the same person again in the same conversation unless there is a clear reason.
@@ -89,6 +104,7 @@ export class AgentSmith extends Agent
     super({
       agentUid: env.SMITH_AGENT_UID || 'smith',
       name: env.SMITH_AGENT_NAME || 'Agent Smith',
+      timeZone: env.AGENT_TIME_ZONE?.trim() || undefined,
       openAIUrl: env.AGENT_OPENAI_URL,
       openAIKey: env.AGENT_OPENAI_KEY,
       openAIModel: env.AGENT_OPENAI_MODEL,
@@ -97,6 +113,11 @@ export class AgentSmith extends Agent
       embeddingKey: env.SKILL_EMBEDDING_OPENAI_KEY,
       embeddingModel: env.SKILL_EMBEDDING_OPENAI_MODEL,
       maxContextSize: env.AGENT_OPENAI_MAX_CONTEXT_LENGTH,
+      readingToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_READING_TOOL_MAX_SIZE),
+      inlineToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_INLINE_TOOL_MAX_SIZE),
+      eventMaxSize: AgentSmith.#readSizeSetting(env.AGENT_EVENT_MAX_SIZE),
+      httpHost: env.AGENT_HTTP_HOST || undefined,
+      httpPort: env.AGENT_HTTP_PORT ? Number(env.AGENT_HTTP_PORT) : undefined,
     });
 
     DbManager.addDatabase({
@@ -115,21 +136,18 @@ export class AgentSmith extends Agent
       password: env.SKILL_MATRIX_PASSWORD,
       accessToken: env.SKILL_MATRIX_ACCESS_TOKEN,
       deviceId: env.SKILL_MATRIX_DEVICE_ID,
-      storagePath: path.resolve(dirname, env.SKILL_MATRIX_STORAGE_PATH),
+      storagePath: path.resolve(AgentSmith.#dirname, env.SKILL_MATRIX_STORAGE_PATH),
     });
 
 
     this.registerInput(new MatrixInput({ matrixClient }));
 
-    if (env.SMITH_CHROME_ENABLED === 'true' || env.SMITH_CHROME_TOKEN)
+    if (env.SMITH_BROWSER_EXTENSION_ENABLED === 'true')
     {
-      const chromeInput = new ChromeInput({
-        token: env.SMITH_CHROME_TOKEN,
-        listenHost: env.SMITH_CHROME_HOST || undefined,
-        listenPort: Number(env.SMITH_CHROME_PORT || 31749),
-      });
-      this.registerInput(chromeInput);
-      this.registerSkill(new ChromeSkill({ chromeInput }));
+      const browserExtensionInput = new BrowserExtensionInput();
+      this.registerInput(browserExtensionInput);
+      this.registerHttpService(browserExtensionInput.createHttpService());
+      this.registerSkill(new BrowserExtensionSkill({ browserExtensionInput }));
     }
 
     const webChatApiUrl = String(env.SKILL_WEBCHAT_UPSTREAM_API_URL ?? '').trim();
@@ -147,9 +165,16 @@ export class AgentSmith extends Agent
     }
 
     /* Register MatrixSkill */
-    this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true' }));
+    this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true', hideProfile: true }));
 
-    this.registerSkill(new LazyLoadSkill());
+    const calendarInput = new CalendarInput();
+    this.registerInput(calendarInput);
+    this.registerSkill(new CalendarSkill({ calendarInput }));
+
+    const taskInput = new TaskInput();
+    this.registerInput(taskInput);
+    this.registerSkill(new TaskSkill({ taskInput }));
+
 
     this.registerSkill(new AgentScratchpadSkill());
 
@@ -172,7 +197,7 @@ export class AgentSmith extends Agent
 
     this.registerSkill(new ZipSkill(), { loadOnDemand: true });
 
-    this.registerSkill(new JavaScriptSandboxSkill({ sandboxJavascriptDirectory }), { loadOnDemand: true });
+    this.registerSkill(new JavaScriptSandboxSkill({ sandboxJavascriptDirectory: AgentSmith.#sandboxJavascriptDirectory }), { loadOnDemand: true });
 
     /* Register document skills */
     this.registerSkill(new StirlingPdfSkill({ stirlingPdfUrl: env.STIRLING_PDF_SERVER_URL }), { loadOnDemand: true });
@@ -270,7 +295,7 @@ export class AgentSmith extends Agent
   {
     const tempFileManager = this.skills.get('TempFileManagerSkill');
     await tempFileManager.deleteGlobalFiles();
-    await tempFileManager.loadLocalFolder({ folderPath: assetsDirectory, permanent: true });
+    await tempFileManager.loadLocalFolder({ folderPath: AgentSmith.#assetsDirectory, permanent: true });
     await super.start();
   }
 }

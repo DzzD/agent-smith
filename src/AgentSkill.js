@@ -3,15 +3,19 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import { AgentUtils } from './AgentUtils.js';
 
 export class AgentSkill
 {
-  constructor({ toolValueMaxChar = 20000 } = {})
+  static #validator = addFormats(new Ajv2020({ strict: false, strictNumbers: true, ownProperties: true, addUsedSchema: false }));
+  static #compiledSchemas = new WeakMap();
+
+  constructor()
   {
     this.agent = null;
     this.tools = [];
-    this.toolValueMaxChar = toolValueMaxChar;
   }
 
   get name()
@@ -51,6 +55,11 @@ export class AgentSkill
     return this.tools;
   }
 
+  getRuntimeStreamId(streamId, agentInput)
+  {
+    return streamId;
+  }
+
   get keepToolCallsOnCompression()
   {
     return false;
@@ -83,7 +92,7 @@ export class AgentSkill
       throw new Error(`Unsupported tool: ${toolName}`);
     }
 
-    this.#validateToolArgs(tool, args);
+    args = this._validateToolArgs(tool, args, { trimStrings: true });
 
     if (typeof toolName !== 'string')
     {
@@ -95,13 +104,29 @@ export class AgentSkill
     return await handler.call(this, args, context);
   }
 
+  async _parseToolResult(result, callId, streamId, { agentInput, fitsResult })
+  {
+    const context = { agentInput };
+    const hasError = result?.ok === false && result.error != null;
+    let eventResult = await this._parseToolValue(result, callId, [], streamId, 'results', context);
+    if (eventResult?.storedInTempFile) return hasError ? { ok: false, error: eventResult } : eventResult;
+
+    const payload = hasError ? eventResult.error : eventResult;
+    if (this.agent?.skills.has('TempFileManagerSkill') && !fitsResult(eventResult, payload))
+    {
+      const reference = await this._storeToolValue(AgentUtils.formatToolResult(eventResult), callId, [], streamId, 'results', context);
+      eventResult = hasError ? { ok: false, error: reference } : reference;
+    }
+    return eventResult;
+  }
+
   async _parseToolValue(value, callId, pathSegments = [], streamId = undefined, dataScope = 'results', context = {})
   {
     if (Array.isArray(value))
     {
       const serializedValue = JSON.stringify(value, null, 2).replace(/^[ \t]+/gm, '');
 
-      if (serializedValue.length > this.toolValueMaxChar)
+      if (serializedValue.length > this.agent.inlineToolMaxSize)
       {
         return await this._storeToolValue(serializedValue, callId, pathSegments, streamId, dataScope, context);
       }
@@ -118,7 +143,7 @@ export class AgentSkill
 
     if (typeof value === 'string')
     {
-      if (value.length <= this.toolValueMaxChar)
+      if (value.length <= this.agent.inlineToolMaxSize)
       {
         return value;
       }
@@ -167,7 +192,7 @@ export class AgentSkill
     {
       const serializedValue = JSON.stringify(value, null, 2).replace(/^[ \t]+/gm, '');
 
-      if (serializedValue.length > this.toolValueMaxChar)
+      if (serializedValue.length > this.agent.inlineToolMaxSize)
       {
         return await this._storeToolValue(serializedValue, callId, pathSegments, streamId, dataScope, context);
       }
@@ -283,42 +308,18 @@ export class AgentSkill
     ].join('\n');
   }
 
-  buildSkillNode({ loadOnDemand = false, includeFullContent = false, streamId = undefined } = {})
+  buildSkillNode({ loadOnDemand = false, streamId = undefined } = {})
   {
     const nameAttribute = AgentUtils.escapeXmlAttribute(this.name || 'skill');
-    const modeAttribute = loadOnDemand
-      ? 'loadOnDemand'
-      : 'permanent';
-    const descriptionText = this.description ?? '';
-
-    const sections = [this.#wrapBlock('description', descriptionText)];
-
-    const showFullContent = !loadOnDemand || includeFullContent;
-
-    if (showFullContent)
-    {
-      const rulesText = this.usage ?? '';
-
-      sections.push(
-        '',
-        this.#buildFunctionsBlock(streamId),
-        '',
-        this.#wrapBlock('rules', rulesText),
-      );
-    }
-    else
-    {
-      const loadText = `Call load_skill with skillName="${this.name}" before using this skill.`;
-
-      sections.push(
-        '',
-        this.#wrapBlock('load', loadText),
-      );
-    }
+    const modeAttribute = loadOnDemand ? 'loadOnDemand' : 'permanent';
 
     return [
       `  <skill name="${nameAttribute}" mode="${modeAttribute}">`,
-      ...sections,
+      this.#wrapBlock('description', this.description ?? ''),
+      '',
+      this.#buildFunctionsBlock(streamId),
+      '',
+      this.#wrapBlock('rules', this.usage ?? ''),
       '  </skill>',
     ].join('\n');
   }
@@ -368,211 +369,83 @@ export class AgentSkill
   }
 
 
-  #validateToolArgs(tool, args)
+  _invalidToolArgument(toolName, parameter, reason)
   {
-    const parameters = tool.parameters ?? {};
-    const properties = parameters.properties ?? {};
-    const required = Array.isArray(parameters.required) ? parameters.required : [];
-    const additionalProperties = parameters.additionalProperties;
-    const allowedKeys = Object.keys(properties);
-    const receivedKeys = args && typeof args === 'object' && !Array.isArray(args)
-      ? Object.keys(args)
-      : [];
+    const tool = this.tools.find((tool) => tool.name === toolName);
+    return this.#toolArgumentError(tool, parameter, reason);
+  }
 
+  #toolArgumentError(tool, parameter, reason, canOmit)
+  {
+    const required = tool.parameters.required?.includes(parameter);
+    const retry = required
+      ? 'Retry with a valid value for this required parameter. Do not omit it.'
+      : canOmit !== false ? 'Retry without this parameter or provide a valid value.' : 'Retry with a valid value for this parameter.';
+    return new Error(`Invalid parameter "${parameter}" for tool "${tool.name}": ${reason}. ${retry}`);
+  }
+
+  #canOmitArgument(validate, args, parameter)
+  {
+    const remainingArgs = { ...args };
+    delete remainingArgs[parameter];
+    return validate(remainingArgs);
+  }
+
+  _validateToolArgs(tool, args, { trimStrings = false } = {})
+  {
     if (!args || typeof args !== 'object' || Array.isArray(args))
     {
-      throw new Error(
-        `Invalid arguments for tool "${tool.name}". ` +
-        `Expected a JSON object. ` +
-        `Allowed arguments are exactly: ${allowedKeys.map((key) => `"${key}"`).join(', ')}. ` +
-        `Retry exactly with: ${this.#buildExampleObject(tool)}`
-      );
+      throw new Error(`Invalid arguments for tool "${tool.name}": expected a JSON object.`);
     }
 
-    const missingRequired = required.filter((key) => !(key in args));
-    const unexpected = additionalProperties === false
-      ? receivedKeys.filter((key) => !(key in properties))
-      : [];
-
-    if (missingRequired.length || unexpected.length)
+    const schema = tool.parameters;
+    let validate = AgentSkill.#compiledSchemas.get(schema);
+    if (!validate)
     {
-      let message = `Invalid call to tool "${tool.name}". `;
-
-      if (missingRequired.length)
+      validate = AgentSkill.#validator.compile(schema);
+      // Keep only the weak cache so disconnected MCP sessions do not retain obsolete schemas.
+      AgentSkill.#validator.removeSchema(schema);
+      if (validate.$async)
       {
-        message += `Missing required argument${missingRequired.length > 1 ? 's' : ''}: ${missingRequired.map((key) => `"${key}"`).join(', ')}. `;
+        throw new Error(`Asynchronous JSON Schema validation is not supported for tool "${tool.name}".`);
       }
 
-      if (unexpected.length)
-      {
-        message += `Unexpected argument${unexpected.length > 1 ? 's' : ''}: ${unexpected.map((key) => `"${key}"`).join(', ')}. `;
-      }
-
-      message += `Allowed arguments for "${tool.name}" are exactly: ${allowedKeys.map((key) => `"${key}"`).join(', ')}. `;
-
-      if ('text' in args && 'message' in properties)
-      {
-        message += `Do not use "text". Use "message" instead. `;
-      }
-
-      if ('token' in args)
-      {
-        message += `Do not provide "token". `;
-      }
-
-      message += `Retry exactly with: ${this.#buildExampleObject(tool)}`;
-
-      throw new Error(message);
+      AgentSkill.#compiledSchemas.set(schema, validate);
     }
 
-    for (const [key, schema] of Object.entries(properties))
+    // Preserve the native tool convention for top-level plain strings without changing MCP payloads.
+    if (trimStrings)
     {
-      if (!(key in args))
+      args = { ...args };
+      for (const [key, propertySchema] of Object.entries(schema.properties ?? {}))
       {
-        continue;
-      }
-
-      const value = args[key];
-      const isRequired = required.includes(key);
-
-      if (this.#isAllowedNull(schema, value))
-      {
-        continue;
-      }
-
-      if (schema?.type === 'string')
-      {
-        if (typeof value !== 'string')
+        if (propertySchema?.type === 'string' && Object.hasOwn(args, key) && typeof args[key] === 'string')
         {
-          throw new Error(
-            `Invalid argument "${key}" for tool "${tool.name}". ` +
-            `Expected a string. ` +
-            `Retry exactly with: ${this.#buildExampleObject(tool)}`
-          );
-        }
-
-        if (!value.trim())
-        {
-          if (!isRequired && this.#isAllowedNull(schema, null))
+          args[key] = args[key].trim();
+          if (!args[key])
           {
-            args[key] = null;
-            continue;
+            const canOmit = this.#canOmitArgument(validate, args, key);
+            throw this.#toolArgumentError(tool, key, 'expected a non-empty string', canOmit);
           }
-
-          throw new Error(
-            `Invalid argument "${key}" for tool "${tool.name}". ` +
-            `Expected a non-empty string. ` +
-            `Retry exactly with: ${this.#buildExampleObject(tool)}`
-          );
         }
-
-        args[key] = value.trim();
-        continue;
-      }
-
-      if (schema?.type === 'boolean' && typeof value !== 'boolean')
-      {
-        throw new Error(
-          `Invalid argument "${key}" for tool "${tool.name}". ` +
-          `Expected a boolean. ` +
-          `Retry exactly with: ${this.#buildExampleObject(tool)}`
-        );
-      }
-
-      if (schema?.type === 'number' && typeof value !== 'number')
-      {
-        throw new Error(
-          `Invalid argument "${key}" for tool "${tool.name}". ` +
-          `Expected a number. ` +
-          `Retry exactly with: ${this.#buildExampleObject(tool)}`
-        );
-      }
-
-      if (schema?.type === 'integer' && !Number.isInteger(value))
-      {
-        throw new Error(
-          `Invalid argument "${key}" for tool "${tool.name}". ` +
-          `Expected an integer. ` +
-          `Retry exactly with: ${this.#buildExampleObject(tool)}`
-        );
-      }
-
-      if (schema?.type === 'array' && !Array.isArray(value))
-      {
-        throw new Error(
-          `Invalid argument "${key}" for tool "${tool.name}". ` +
-          `Expected an array. ` +
-          `Retry exactly with: ${this.#buildExampleObject(tool)}`
-        );
       }
     }
-  }
 
-
-
-  #isAllowedNull(schema, value)
-  {
-    if (value !== null)
+    if (!validate(args))
     {
-      return false;
-    }
+      const [issue] = validate.errors;
+      const reason = AgentSkill.#validator.errorsText(validate.errors);
+      const parameter = issue.instancePath.split('/')[1]?.replaceAll('~1', '/').replaceAll('~0', '~')
+        ?? issue.params.missingProperty ?? issue.params.additionalProperty;
 
-    if (!schema)
-    {
-      return false;
-    }
-
-    if (schema.type === 'null')
-    {
-      return true;
-    }
-
-    if (Array.isArray(schema.anyOf))
-    {
-      return schema.anyOf.some((entry) => entry?.type === 'null');
-    }
-
-    if (Array.isArray(schema.oneOf))
-    {
-      return schema.oneOf.some((entry) => entry?.type === 'null');
-    }
-
-    if (Array.isArray(schema.type))
-    {
-      return schema.type.includes('null');
-    }
-
-    return false;
-  }
-
-  #buildExampleObject(tool)
-  {
-    const properties = tool.parameters?.properties ?? {};
-    const required = Array.isArray(tool.parameters?.required) ? tool.parameters.required : [];
-    const example = {};
-
-    for (const key of required)
-    {
-      const schema = properties[key];
-
-      if (schema?.type === 'boolean')
+      if (parameter !== undefined)
       {
-        example[key] = false;
+        throw this.#toolArgumentError(tool, parameter, reason, this.#canOmitArgument(validate, args, parameter));
       }
-      else if (schema?.type === 'integer' || schema?.type === 'number')
-      {
-        example[key] = 0;
-      }
-      else if (schema?.type === 'array')
-      {
-        example[key] = [];
-      }
-      else
-      {
-        example[key] = '...';
-      }
+
+      throw new Error(`Invalid arguments for tool "${tool.name}": ${reason}.`);
     }
 
-    return JSON.stringify(example);
+    return args;
   }
 }

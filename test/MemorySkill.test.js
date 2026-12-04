@@ -243,11 +243,11 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   const thresholdResults = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
   assert.deepEqual(thresholdResults.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid]);
   skill.minimumScore = 0.45;
-  const originalToolValueMaxChar = skill.toolValueMaxChar;
-  skill.toolValueMaxChar = JSON.stringify(results[0]).length + 1;
+  const originalInlineToolMaxSize = agent.inlineToolMaxSize;
+  agent.inlineToolMaxSize = JSON.stringify(results[0]).length + 1;
   const limitedResults = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
   assert.deepEqual(limitedResults.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid]);
-  skill.toolValueMaxChar = originalToolValueMaxChar;
+  agent.inlineToolMaxSize = originalInlineToolMaxSize;
 
   const downloaded = await skill.memory_file_download({ memoryFileUid: keyRanked.files[0].memoryFileUid }, contextA);
   assert.equal(downloaded.success, true);

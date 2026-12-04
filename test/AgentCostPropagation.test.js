@@ -5,7 +5,7 @@ import { AgentInput } from '../src/AgentInput.js';
 import { AgentSkill } from '../src/AgentSkill.js';
 import { BraveSearchSkill } from '../src/skills/beta/BraveSearchSkill.js';
 import { OpenAIClient } from '../src/net/client/openai/OpenAIClient.js';
-import { getGptImage2Cost } from '../src/net/client/openai/OpenAIImageCost.js';
+import { OpenAIImageCost } from '../src/net/client/openai/OpenAIImageCost.js';
 
 class CostTestInput extends AgentInput
 {
@@ -90,8 +90,8 @@ test('calculates GPT Image 2 costs from usage', () =>
   };
   const expectedCost = (65 * 5 + 10 * 8 + 196 * 30) / 1_000_000;
 
-  assert.equal(getGptImage2Cost(usage), expectedCost);
-  assert.equal(getGptImage2Cost(), 0);
+  assert.equal(OpenAIImageCost.getGptImage2Cost(usage), expectedCost);
+  assert.equal(OpenAIImageCost.getGptImage2Cost(), 0);
 });
 
 test('propagates a cost returned by a tool to its event and subtask', async () =>

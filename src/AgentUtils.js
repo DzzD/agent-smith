@@ -3,164 +3,176 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
-const CONTENT_TYPE_MAP = {
-  'application/json': 'json',
-  'application/ogg': 'ogg',
-  'application/octet-stream': 'bin',
-  'application/pdf': 'pdf',
-  'application/x-7z-compressed': '7z',
-  'application/x-gzip': 'gz',
-  'application/gzip': 'gz',
-  'application/x-ndjson': 'jsonl',
-  'application/xml': 'xml',
-  'application/yaml': 'yaml',
-  'application/x-yaml': 'yaml',
-  'application/x-javascript': 'js',
-  'application/javascript': 'js',
-  'application/typescript': 'ts',
-  'application/msword': 'doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-  'application/vnd.ms-excel': 'xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-  'application/vnd.ms-powerpoint': 'ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-  'application/x-zip-compressed': 'zip',
-  'application/zip': 'zip',
-  'application/vnd.rar': 'rar',
-  'application/x-rar-compressed': 'rar',
-  'application/x-tar': 'tar',
-  'audio/flac': 'flac',
-  'audio/m4a': 'm4a',
-  'audio/x-m4a': 'm4a',
-  'audio/mp3': 'mp3',
-  'audio/mpeg': 'mp3',
-  'audio/mpeg3': 'mpeg',
-  'audio/mpga': 'mpga',
-  'audio/mp4': 'mp4',
-  'audio/ogg': 'ogg',
-  'audio/wav': 'wav',
-  'audio/x-wav': 'wav',
-  'audio/wave': 'wav',
-  'audio/webm': 'webm',
-  'image/bmp': 'bmp',
-  'image/gif': 'gif',
-  'image/heic': 'heic',
-  'image/heif': 'heif',
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/svg+xml': 'svg',
-  'image/webp': 'webp',
-  'image/x-icon': 'ico',
-  'text/css': 'css',
-  'text/csv': 'csv',
-  'text/html': 'html',
-  'text/javascript': 'js',
-  'text/jsx': 'jsx',
-  'text/markdown': 'md',
-  'text/plain': 'txt',
-  'text/tab-separated-values': 'tsv',
-  'text/xml': 'xml',
-  'text/yaml': 'yaml',
-  'text/x-yaml': 'yaml',
-  'text/x-typescript': 'ts',
-  'video/mp4': 'mp4',
-  'video/quicktime': 'mov',
-  'video/webm': 'webm',
-  'video/x-msvideo': 'avi',
-  'video/x-matroska': 'mkv',
-};
-
-const EXTENSION_ALIAS_ENTRIES = [
-  ['text', 'text/plain'],
-  ['log', 'text/plain'],
-  ['markdown', 'text/markdown'],
-  ['md', 'text/markdown'],
-  ['htm', 'text/html'],
-  ['yml', 'text/yaml'],
-  ['yaml', 'text/yaml'],
-  ['jsonl', 'application/x-ndjson'],
-  ['mjs', 'application/javascript'],
-  ['cjs', 'application/javascript'],
-  ['ts', 'application/typescript'],
-  ['tsx', 'text/plain'],
-  ['jsx', 'text/plain'],
-  ['css', 'text/css'],
-  ['jpeg', 'image/jpeg'],
-  ['jfif', 'image/jpeg'],
-  ['oga', 'audio/ogg'],
-  ['m4v', 'video/mp4'],
-  ['tgz', 'application/gzip'],
-  ['tar', 'application/x-tar'],
-  ['rar', 'application/vnd.rar'],
-  ['7z', 'application/x-7z-compressed'],
-  ['doc', 'application/msword'],
-  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  ['xls', 'application/vnd.ms-excel'],
-  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-  ['ppt', 'application/vnd.ms-powerpoint'],
-  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
-  ['zip', 'application/zip'],
-  ['gz', 'application/gzip'],
-  ['csv', 'text/csv'],
-  ['tsv', 'text/tab-separated-values'],
-  ['svg', 'image/svg+xml'],
-  ['bmp', 'image/bmp'],
-  ['ico', 'image/x-icon'],
-  ['heic', 'image/heic'],
-  ['heif', 'image/heif'],
-  ['mov', 'video/quicktime'],
-  ['avi', 'video/x-msvideo'],
-  ['mkv', 'video/x-matroska'],
-];
-
-const EXTENSION_TO_MIME_TYPE = (() =>
-{
-  const map = new Map();
-
-  for (const [mimeType, extension] of Object.entries(CONTENT_TYPE_MAP))
-  {
-    if (extension && !map.has(extension))
-    {
-      map.set(extension, mimeType);
-    }
-  }
-
-  for (const [extension, mimeType] of EXTENSION_ALIAS_ENTRIES)
-  {
-    if (!map.has(extension))
-    {
-      map.set(extension, mimeType);
-    }
-  }
-
-  return map;
-})();
-
-const INVALID_FILE_NAME_CHARS = /[\\/:*?"<>|]+/g;
-
-const FALLBACK_EXTENSION_MAP = {
-  image: 'png',
-  audio: 'mp3',
-  video: 'mp4',
-  text: 'txt',
-  json: 'json',
-  file: 'bin',
-  binary: 'bin',
-  bin: 'bin',
-};
-
-const TEXT_ONLY_FILE_NAMES = new Set([
-  'readme',
-  'license',
-  'licence',
-  'changelog',
-  'todo',
-  'notes',
-  'makefile',
-]);
-
 export class AgentUtils
 {
+  static #CONTENT_TYPE_MAP = {
+    'application/json': 'json',
+    'application/ogg': 'ogg',
+    'application/octet-stream': 'bin',
+    'application/pdf': 'pdf',
+    'application/x-7z-compressed': '7z',
+    'application/x-gzip': 'gz',
+    'application/gzip': 'gz',
+    'application/x-ndjson': 'jsonl',
+    'application/xml': 'xml',
+    'application/yaml': 'yaml',
+    'application/x-yaml': 'yaml',
+    'application/x-javascript': 'js',
+    'application/javascript': 'js',
+    'application/typescript': 'ts',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/x-zip-compressed': 'zip',
+    'application/zip': 'zip',
+    'application/vnd.rar': 'rar',
+    'application/x-rar-compressed': 'rar',
+    'application/x-tar': 'tar',
+    'audio/flac': 'flac',
+    'audio/m4a': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/mp3': 'mp3',
+    'audio/mpeg': 'mp3',
+    'audio/mpeg3': 'mpeg',
+    'audio/mpga': 'mpga',
+    'audio/mp4': 'mp4',
+    'audio/ogg': 'ogg',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/wave': 'wav',
+    'audio/webm': 'webm',
+    'image/bmp': 'bmp',
+    'image/gif': 'gif',
+    'image/heic': 'heic',
+    'image/heif': 'heif',
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/svg+xml': 'svg',
+    'image/webp': 'webp',
+    'image/x-icon': 'ico',
+    'text/css': 'css',
+    'text/csv': 'csv',
+    'text/html': 'html',
+    'text/javascript': 'js',
+    'text/jsx': 'jsx',
+    'text/markdown': 'md',
+    'text/plain': 'txt',
+    'text/tab-separated-values': 'tsv',
+    'text/xml': 'xml',
+    'text/yaml': 'yaml',
+    'text/x-yaml': 'yaml',
+    'text/x-typescript': 'ts',
+    'video/mp4': 'mp4',
+    'video/quicktime': 'mov',
+    'video/webm': 'webm',
+    'video/x-msvideo': 'avi',
+    'video/x-matroska': 'mkv',
+  };
+
+  static #EXTENSION_ALIAS_ENTRIES = [
+    ['text', 'text/plain'],
+    ['log', 'text/plain'],
+    ['markdown', 'text/markdown'],
+    ['md', 'text/markdown'],
+    ['htm', 'text/html'],
+    ['yml', 'text/yaml'],
+    ['yaml', 'text/yaml'],
+    ['jsonl', 'application/x-ndjson'],
+    ['mjs', 'application/javascript'],
+    ['cjs', 'application/javascript'],
+    ['ts', 'application/typescript'],
+    ['tsx', 'text/plain'],
+    ['jsx', 'text/plain'],
+    ['css', 'text/css'],
+    ['jpeg', 'image/jpeg'],
+    ['jfif', 'image/jpeg'],
+    ['oga', 'audio/ogg'],
+    ['m4v', 'video/mp4'],
+    ['tgz', 'application/gzip'],
+    ['tar', 'application/x-tar'],
+    ['rar', 'application/vnd.rar'],
+    ['7z', 'application/x-7z-compressed'],
+    ['doc', 'application/msword'],
+    ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['xls', 'application/vnd.ms-excel'],
+    ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['ppt', 'application/vnd.ms-powerpoint'],
+    ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+    ['zip', 'application/zip'],
+    ['gz', 'application/gzip'],
+    ['csv', 'text/csv'],
+    ['tsv', 'text/tab-separated-values'],
+    ['svg', 'image/svg+xml'],
+    ['bmp', 'image/bmp'],
+    ['ico', 'image/x-icon'],
+    ['heic', 'image/heic'],
+    ['heif', 'image/heif'],
+    ['mov', 'video/quicktime'],
+    ['avi', 'video/x-msvideo'],
+    ['mkv', 'video/x-matroska'],
+  ];
+
+  static #EXTENSION_TO_MIME_TYPE = (() =>
+  {
+    const map = new Map();
+
+    for (const [mimeType, extension] of Object.entries(AgentUtils.#CONTENT_TYPE_MAP))
+    {
+      if (extension && !map.has(extension))
+      {
+        map.set(extension, mimeType);
+      }
+    }
+
+    for (const [extension, mimeType] of AgentUtils.#EXTENSION_ALIAS_ENTRIES)
+    {
+      if (!map.has(extension))
+      {
+        map.set(extension, mimeType);
+      }
+    }
+
+    return map;
+  })();
+
+  static #INVALID_FILE_NAME_CHARS = /[\\/:*?"<>|]+/g;
+
+  static #FALLBACK_EXTENSION_MAP = {
+    image: 'png',
+    audio: 'mp3',
+    video: 'mp4',
+    text: 'txt',
+    json: 'json',
+    file: 'bin',
+    binary: 'bin',
+    bin: 'bin',
+  };
+
+  static #TEXT_ONLY_FILE_NAMES = new Set([
+    'readme',
+    'license',
+    'licence',
+    'changelog',
+    'todo',
+    'notes',
+    'makefile',
+  ]);
+
+  static getMessageOrigin(context, destinationSource, destinationStreamId)
+  {
+    const source = context?.agentInput?.source;
+    const streamId = context?.streamId;
+    if (!source || !streamId || (source === destinationSource && streamId === destinationStreamId))
+    {
+      return undefined;
+    }
+
+    return { source, streamId };
+  }
+
   static parseArrayInput(inputValue)
   {
     if (inputValue === null || inputValue === undefined)
@@ -328,7 +340,7 @@ export class AgentUtils
       return 'zip';
     }
 
-    return CONTENT_TYPE_MAP[normalized] ?? null;
+    return AgentUtils.#CONTENT_TYPE_MAP[normalized] ?? null;
   }
 
   static getExtensionFromMimeType(mimeType, fallbackType = 'file')
@@ -368,7 +380,7 @@ export class AgentUtils
       ? fileName.trim()
       : `file-${Date.now()}`;
 
-    const sanitized = baseName.replace(INVALID_FILE_NAME_CHARS, '_');
+    const sanitized = baseName.replace(AgentUtils.#INVALID_FILE_NAME_CHARS, '_');
 
     return sanitized || `file-${Date.now()}`;
   }
@@ -404,7 +416,7 @@ export class AgentUtils
       ? value.trim()
       : String(value ?? '').trim();
     const sanitizedValue = normalizedValue
-      .replace(INVALID_FILE_NAME_CHARS, '_')
+      .replace(AgentUtils.#INVALID_FILE_NAME_CHARS, '_')
       .replace(/[\s]+/g, '_');
 
     return sanitizedValue || fallbackValue;
@@ -454,7 +466,7 @@ export class AgentUtils
       return null;
     }
 
-    return EXTENSION_TO_MIME_TYPE.get(normalized) ?? null;
+    return AgentUtils.#EXTENSION_TO_MIME_TYPE.get(normalized) ?? null;
   }
 
   static guessMimeTypeFromFileName(fileName, {
@@ -537,9 +549,9 @@ export class AgentUtils
       return 'bin';
     }
 
-    if (FALLBACK_EXTENSION_MAP[normalized])
+    if (AgentUtils.#FALLBACK_EXTENSION_MAP[normalized])
     {
-      return FALLBACK_EXTENSION_MAP[normalized];
+      return AgentUtils.#FALLBACK_EXTENSION_MAP[normalized];
     }
 
     const cleaned = normalized.replace(/[^a-z0-9]+/g, '');
@@ -556,7 +568,7 @@ export class AgentUtils
       return false;
     }
 
-    if (TEXT_ONLY_FILE_NAMES.has(normalized))
+    if (AgentUtils.#TEXT_ONLY_FILE_NAMES.has(normalized))
     {
       return true;
     }
@@ -619,6 +631,40 @@ export class AgentUtils
     {
       return String(data);
     }
+  }
+
+  static defaultMaxContextSize = 128 * 1024;
+  static contextSizeConversion = 3.6;
+
+  static resolveSizeLimit(value, maxContextSize, name)
+  {
+    const percent = typeof value === 'string' && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(value);
+    if (percent)
+    {
+      const ratio = Number(value.slice(0, -1)) / 100;
+      if (ratio > 0 && ratio <= 1)
+      {
+        return Math.max(1, Math.floor(maxContextSize * ratio * AgentUtils.contextSizeConversion));
+      }
+    }
+    else if (Number.isSafeInteger(value) && value > 0)
+    {
+      return value;
+    }
+    throw new RangeError(`${name} must be a positive integer or a percentage greater than 0% and at most 100%.`);
+  }
+
+  static largestFittingPrefix(length, fits)
+  {
+    let low = 0;
+    let high = length;
+    while (low < high)
+    {
+      const middle = low + Math.ceil((high - low) / 2);
+      if (fits(middle)) low = middle;
+      else high = middle - 1;
+    }
+    return low;
   }
 
   static formatToolResult(result)

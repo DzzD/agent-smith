@@ -1,6 +1,6 @@
 import { AgentMemory } from '../../../src/app/db/models/AgentMemory.js';
 import { OpenAIEmbedding } from '../../../src/net/client/openai/OpenAIEmbedding.js';
-import { parseOptions } from '../agent/AgentCommandUtils.js';
+import { AgentCommandUtils } from '../agent/AgentCommandUtils.js';
 
 export class MemoryReembedCommand
 {
@@ -12,7 +12,7 @@ export class MemoryReembedCommand
 
   async run(argv)
   {
-    const options = parseOptions(argv);
+    const options = AgentCommandUtils.parseOptions(argv);
     const sourceModel = options['from-model'] === undefined ? null : String(options['from-model']).trim();
     const apiKey = String(this.env.SKILL_EMBEDDING_OPENAI_KEY ?? '').trim();
     const url = String(this.env.SKILL_EMBEDDING_OPENAI_URL ?? '').trim();

@@ -9,9 +9,23 @@ export class DbQueryAgentFiles extends DbQueryObject
 
     this._query = `
       SELECT
-        to_jsonb(file) - 'data' AS file,
+        jsonb_build_object(
+          'uuid', file.uuid,
+          'agent_uuid', file.agent_uuid,
+          'stream_uuid', file.stream_uuid,
+          'event_uuid', file.event_uuid,
+          'name', file.name,
+          'mime_type', file.mime_type,
+          'description', file.description,
+          'owner', file.owner,
+          'permanent', file.permanent,
+          'active', file.active,
+          'created_at', file.created_at,
+          'updated_at', file.updated_at
+        ) AS file,
         file.agent_uuid AS agent_uuid,
         file.stream_uuid AS stream_uuid,
+        file.event_uuid AS event_uuid,
         file.active AS active,
         file.name AS name,
         octet_length(file.data) AS size

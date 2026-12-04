@@ -8,17 +8,15 @@ import { AgentUtils } from '../../AgentUtils.js';
 
 export class HttpSkill extends AgentSkill
 {
+  static #maxBodyLength = 1024 * 1024;
+
   constructor({
-    maxBodyLength = 1024 * 1024,
-    autoSizeOutputFile = 10 * 1024,
     userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
     tempFileManagerSkill = null,
   } = {})
   {
     super();
 
-    this.maxBodyLength = maxBodyLength;
-    this.autoSizeOutputFile = autoSizeOutputFile;
     this.userAgent = userAgent;
     this._tempFileManagerSkill = tempFileManagerSkill;
     this.description = 'Provides functions to execute HTTP requests.';
@@ -429,7 +427,8 @@ export class HttpSkill extends AgentSkill
       return true;
     }
 
-    return typeof result.body === 'string' && result.body.length > this.autoSizeOutputFile;
+    // Store the HTTP body in its original format when the shared inline budget is exceeded.
+    return typeof result.body === 'string' && result.body.length > this.agent.inlineToolMaxSize;
   }
 
   async _buildMultipartFormData(formFieldsInput, fileEntriesInput, context = {})
@@ -565,7 +564,7 @@ export class HttpSkill extends AgentSkill
       return result;
     }
 
-    const truncatedBody = AgentUtils.truncate(result.body, this.maxBodyLength);
+    const truncatedBody = AgentUtils.truncate(result.body, HttpSkill.#maxBodyLength);
 
     if (truncatedBody === result.body)
     {
@@ -577,7 +576,7 @@ export class HttpSkill extends AgentSkill
       body: truncatedBody,
       truncated: true,
       originalBodyLength: result.body.length,
-      maxBodyLength: this.maxBodyLength,
+      maxBodyLength: HttpSkill.#maxBodyLength,
     };
   }
 

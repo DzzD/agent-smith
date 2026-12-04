@@ -1,12 +1,12 @@
 import { AgentAgent } from '../../../src/app/db/models/AgentAgent.js';
-import { parseOptions, requiredOption } from './AgentCommandUtils.js';
+import { AgentCommandUtils } from './AgentCommandUtils.js';
 
 export class AgentUpdateCommand
 {
   async run(argv)
   {
-    const options = parseOptions(argv);
-    const uid = requiredOption(options, 'uid');
+    const options = AgentCommandUtils.parseOptions(argv);
+    const uid = AgentCommandUtils.requiredOption(options, 'uid');
     const agent = new AgentAgent();
 
     try

@@ -26,6 +26,9 @@
     "start:example:smith": "node examples/AgentSmith/index.js"
   },
   "dependencies": {
+    "@js-temporal/polyfill": "^0.5.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "app-core": "git+https://github.com/DzzD/appcorejs.git#f2ab5170ae9bc5d2ec0390fe78f06e7ec852b58a",
     "canvas": "^3.2.3",
     "docx": "^9.7.1",
@@ -37,6 +40,7 @@
     "matrix-js-sdk": "^41.3.0",
     "officeparser": "^7.2.3",
     "pg": "^8.16.3",
+    "rrule": "^2.8.1",
     "undici": "^7.27.1",
     "yaml": "^2.8.3"
   }

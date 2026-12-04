@@ -1,4 +1,4 @@
-/**
+﻿/**
  * AppCoreJS Framework
  * GENERATED PROJECT CORE MODEL
  * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
@@ -14,6 +14,7 @@ import { AgentChannel } from '../../../app/db/models/AgentChannel.js';
 import { AgentEvent } from '../../../app/db/models/AgentEvent.js';
 import { AgentFile } from '../../../app/db/models/AgentFile.js';
 import { AgentMemory } from '../../../app/db/models/AgentMemory.js';
+import { AgentStreamBrowserExtensionUser } from '../../../app/db/models/AgentStreamBrowserExtensionUser.js';
 
 export class CoreAgentStream extends DbObject
 {
@@ -43,62 +44,62 @@ export class CoreAgentStream extends DbObject
         {
            uuid:
                 {
-                    columnName: "uuid",
-                    attributeName: "_uuid",
+                    columnName: 'uuid',
+                    attributeName: '_uuid',
                     isPrimaryKey: true,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
-                    defaultValue: "gen_random_uuid()",
+                    defaultValue: 'gen_random_uuid()',
                     foreignKey: null
                 },
            agent_uuid:
                 {
-                    columnName: "agent_uuid",
-                    attributeName: "_agentUuid",
+                    columnName: 'agent_uuid',
+                    attributeName: '_agentUuid',
                     isPrimaryKey: false,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: "public.agent.uuid"
+                    foreignKey: 'public.agent.uuid'
                 },
            channel_uuid:
                 {
-                    columnName: "channel_uuid",
-                    attributeName: "_channelUuid",
+                    columnName: 'channel_uuid',
+                    attributeName: '_channelUuid',
                     isPrimaryKey: false,
-                    dataType: "uuid",
+                    dataType: 'uuid',
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: "public.channel.uuid"
+                    foreignKey: 'public.channel.uuid'
                 },
            stream_id:
                 {
-                    columnName: "stream_id",
-                    attributeName: "_streamId",
+                    columnName: 'stream_id',
+                    attributeName: '_streamId',
                     isPrimaryKey: false,
-                    dataType: "text",
+                    dataType: 'text',
                     isNullable: false,
                     defaultValue: null,
                     foreignKey: null
                 },
            created_at:
                 {
-                    columnName: "created_at",
-                    attributeName: "_createdAt",
+                    columnName: 'created_at',
+                    attributeName: '_createdAt',
                     isPrimaryKey: false,
-                    dataType: "timestamp with time zone",
+                    dataType: 'timestamp with time zone',
                     isNullable: false,
-                    defaultValue: "now()",
+                    defaultValue: 'now()',
                     foreignKey: null
                 },
            updated_at:
                 {
-                    columnName: "updated_at",
-                    attributeName: "_updatedAt",
+                    columnName: 'updated_at',
+                    attributeName: '_updatedAt',
                     isPrimaryKey: false,
-                    dataType: "timestamp with time zone",
+                    dataType: 'timestamp with time zone',
                     isNullable: false,
-                    defaultValue: "now()",
+                    defaultValue: 'now()',
                     foreignKey: null
                 }
         };
@@ -124,7 +125,6 @@ export class CoreAgentStream extends DbObject
 
         this._updatedAt = null;
         this.__updatedAt = null;
-
     }
 
     get uuid()
@@ -191,10 +191,12 @@ export class CoreAgentStream extends DbObject
     {
         const agent = new AgentAgent(this._connectionUid);
         const found = await agent.search('"uuid" = $1', [this.agentUuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
         }
+
         await agent.next();
         return agent;
     }
@@ -203,10 +205,12 @@ export class CoreAgentStream extends DbObject
     {
         const channel = new AgentChannel(this._connectionUid);
         const found = await channel.search('"uuid" = $1', [this.channelUuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
         }
+
         await channel.next();
         return channel;
     }
@@ -215,10 +219,12 @@ export class CoreAgentStream extends DbObject
     {
         const events = new AgentEvent(this._connectionUid);
         const found = await events.search('"stream_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return events;
     }
 
@@ -226,10 +232,12 @@ export class CoreAgentStream extends DbObject
     {
         const files = new AgentFile(this._connectionUid);
         const found = await files.search('"stream_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return files;
     }
 
@@ -237,11 +245,25 @@ export class CoreAgentStream extends DbObject
     {
         const memorys = new AgentMemory(this._connectionUid);
         const found = await memorys.search('"stream_uuid" = $1', [this.uuid]);
-        if(!found)
+
+        if (!found)
         {
             return null;
-        }        
+        }
+
         return memorys;
     }
 
+    async getAgentStreamBrowserExtensionUsers()
+    {
+        const streamBrowserExtensionUsers = new AgentStreamBrowserExtensionUser(this._connectionUid);
+        const found = await streamBrowserExtensionUsers.search('"stream_uuid" = $1', [this.uuid]);
+
+        if (!found)
+        {
+            return null;
+        }
+
+        return streamBrowserExtensionUsers;
+    }
 }
