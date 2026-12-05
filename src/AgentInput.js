@@ -67,7 +67,7 @@ export class AgentInput
     console.log(`End task for stream ID ${streamId}`);
   }
 
-  async pushEvent(event)
+  async pushEvent(event, options)
   {
     if (!event?.streamId)
     {
@@ -77,7 +77,8 @@ export class AgentInput
     const pushedEvent = await this.agent.eventManager.push({
       source: this.source,
       ...event,
-    });
+    }, options);
+    if (!pushedEvent) return null;
 
     const tempFileManager = this.agent.skills.get('TempFileManagerSkill');
 
@@ -100,6 +101,37 @@ export class AgentInput
     }
 
     return pushedEvent;
+  }
+
+  async receiveInternalMessage({ streamId, message }, { agentInput, streamId: sourceStreamId })
+  {
+    const stream = await this.agent.eventManager.resolveStream(this.source, streamId, { create: false });
+    if (!stream) throw new Error('The destination stream does not exist on this agent.');
+
+    const messageEvent = AgentEventManager.prepareEvent({
+      type: AgentEventManager.INTERNAL_MESSAGE_TYPE,
+      source: this.source,
+      streamId,
+      sourceChannel: agentInput.source,
+      sourceStreamId,
+      dataType: 'text',
+      data: message,
+    });
+    const limit = this.agent.eventMaxSize;
+    if (limit > 0 && AgentEventManager.measureEvent(messageEvent) > limit)
+    {
+      throw new Error('The internal message exceeds the event size limit. Send a shorter message.');
+    }
+
+    const event = await this.pushEvent(messageEvent, { existingStreamUuid: stream.uuid });
+    if (!event) throw new Error('The destination stream no longer exists.');
+    if (event.type !== AgentEventManager.INTERNAL_MESSAGE_TYPE || event.data?.omitted)
+    {
+      throw new Error('The internal message could not be stored.');
+    }
+
+    this.agent.onInput({ agentInput: this, streamId });
+    return event;
   }
 
   async injectTriggerEvent({ id, description, sourceStreamId, sourceStreamUuid, wakeUp }, event)

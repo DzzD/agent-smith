@@ -16,6 +16,8 @@ import { DbQueryAgentStream } from './app/db/queries/DbQueryAgentStream.js';
 export class AgentEventManager
 {
   static TRIGGER_EVENT_TYPE = 'trigger_event';
+  // Kept separate from external input events so it is neither displayed nor watched by triggers.
+  static INTERNAL_MESSAGE_TYPE = 'internal_message';
 
   constructor(agent)
   {
@@ -472,6 +474,22 @@ export class AgentEventManager
             `  <description>${AgentUtils.escapeXmlText(description)}</description>`,
             `  <event><![CDATA[${AgentUtils.escapeCdata(AgentUtils.stableStringify(watchedEvent))}]]></event>`,
             '</triggerEvent>',
+          ].join('\n'),
+        });
+        continue;
+      }
+
+      if (type === AgentEventManager.INTERNAL_MESSAGE_TYPE)
+      {
+        if (event.data?.omitted) continue;
+        const sourceChannel = AgentUtils.escapeXmlAttribute(event.sourceChannel);
+        const sourceStreamId = AgentUtils.escapeXmlAttribute(event.sourceStreamId);
+        messages.push({
+          role: 'user',
+          content: [
+            `<internal_message from="yourself" sourceChannel="${sourceChannel}" sourceStreamId="${sourceStreamId}">`,
+            `<![CDATA[${AgentUtils.escapeCdata(event.data)}]]>`,
+            '</internal_message>',
           ].join('\n'),
         });
         continue;

@@ -81,3 +81,59 @@ test('isolates equal stream ids across channels', async () =>
   assert.deepEqual(new Set(agent.processed), new Set(['matrix:same-id', 'webchat:same-id']));
 });
 
+test('internal messages wake an idle stream and queue behind its running turn', { timeout: 3000 }, async (t) =>
+{
+  const agent = new Agent();
+  const source = new RuntimeTestInput('matrix');
+  const target = new RuntimeTestInput('webchat');
+  agent.registerInput(source).registerInput(target);
+  const streamId = 'same-id';
+  const events = [];
+  const turns = [];
+  const firstTurn = Promise.withResolvers();
+  const releaseTurn = Promise.withResolvers();
+  const secondTurn = Promise.withResolvers();
+  t.after(() => releaseTurn.resolve());
+  agent.eventManager = {
+    resolveStream: async (channel, id) => channel === 'webchat' && id === streamId ? { uuid: 'target-uuid' } : null,
+    push: async (event, options) =>
+    {
+      assert.deepEqual(options, { existingStreamUuid: 'target-uuid' });
+      const persisted = { ...event, uuid: `event-${events.length + 1}`, streamUuid: 'target-uuid' };
+      events.push(persisted);
+      return persisted;
+    },
+  };
+  t.mock.method(agent.triggerManager, 'observe', () => assert.fail('Private messages must not invoke triggers.'));
+  agent.runTask = async (input) =>
+  {
+    assert.deepEqual(input, { agentInput: target, streamId });
+    turns.push(events.map(event => event.data));
+    if (turns.length === 1)
+    {
+      firstTurn.resolve();
+      await releaseTurn.promise;
+    }
+    else secondTurn.resolve();
+  };
+
+  const tool = agent.findSkillByToolName('send_internal_message');
+  const send = (message, overrides) => tool.execute('send_internal_message', { channel: 'webchat', streamId, message, ...overrides },
+    { agentInput: source, streamId });
+  await assert.rejects(send('Unknown conversation', { streamId: 'missing' }), /does not exist/);
+  await assert.rejects(send('Unknown channel', { channel: 'other' }), /not registered/);
+  await assert.rejects(send('Same stream', { channel: 'matrix' }), /different stream/);
+  assert.deepEqual(events, []);
+  assert.deepEqual(turns, []);
+
+  assert.deepEqual(await send('First update'), { ok: true, eventId: 'event-1' });
+  await firstTurn.promise;
+  assert.deepEqual(await send('Second update'), { ok: true, eventId: 'event-2' });
+  assert.deepEqual(turns, [['First update']]);
+  assert.equal(agent.pendingStreams.has(agent.getStreamKey(target, streamId)), true);
+  releaseTurn.resolve();
+  await secondTurn.promise;
+  assert.deepEqual(turns, [['First update'], ['First update', 'Second update']]);
+  assert.ok(events.every(event => event.source === 'webchat' && event.sourceChannel === 'matrix' && event.sourceStreamId === streamId));
+});
+

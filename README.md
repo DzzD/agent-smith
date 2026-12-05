@@ -24,6 +24,16 @@ Additional services can be registered on the same server. The planned `/statisti
 
 Call `browser_extension_inspect_dom` with `{}` to read the start of the shared page, or pass a CSS `selector` to narrow the scope. Omit `selector` rather than passing `"None"`. The excerpt and its metadata share the agent's reading budget. `characterCount` and `lineCount` describe the returned excerpt; `totalLength` is the full text length of the inspected page or section. Pass `nextStart` as `start` with the same selector and omit `end` to continue. When `metadataTruncated` is true, use a narrower selector to retrieve more relevant metadata. The browser extension separately caps the serialized action response at 64 KiB of UTF-8.
 
+## Internal messages between streams
+
+Use `send_internal_message` to send yourself a private message in another existing stream of the same agent. Each stream has an independent conversation context, so include the facts and purpose the receiving stream needs. For example:
+
+```json
+{"channel":"webchat","streamId":"release-review","message":"When the release date is confirmed, notify yourself in the source stream so you can update the rollout plan."}
+```
+
+The source channel and stream are inferred from the current execution context. The message is persisted in the receiving stream as an `<internal_message from="yourself">` with the source identifiers. It wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
+
 ## Event triggers
 
 Run `npm run db:update` before starting this version (schema 20). `trigger_create` watches future persisted `input_*` events on an existing stream of the same agent. The current conversation becomes the destination automatically; calendar and delegated task streams cannot be destinations. For example, to watch replies from Paul in a Matrix room:
@@ -34,7 +44,7 @@ Run `npm run db:update` before starting this version (schema 20). `trigger_creat
 
 Filters are combined with AND. `senderId`, `messageId` and `parentMessageId` match exactly; `textContains` matches a case-insensitive substring of a text payload; `data` matches fields in a structured payload, such as `{"reactionKey":"👍"}`. `expiresAt` optionally stops future matches at a timestamp with time zone. `trigger_list` shows this agent’s triggers, and `trigger_delete` takes their `id`.
 
-For cross-stream messages that require follow-up, the agent must create the trigger on the other stream and confirm creation before sending. Replies are then delivered to the current stream. The agent should skip triggers for one-way messages and delete the trigger when the expected reply arrives or monitoring is no longer needed. The `send_message_*` tools do not manage triggers.
+Use triggers for explicit monitoring of external input events, not to send messages between the agent's own streams. Internal messages do not match triggers. Delete a trigger when monitoring is no longer needed.
 
 Notifications are persisted as private `<triggerEvent>` entries in the destination’s model context, not displayed as chat messages. Each includes a complete copy of the event **as persisted**: content already omitted by the original event’s size limit is not restored, and attachment references do not transfer the files. The agent normally wakes through the destination input; set `wakeUp: false` to save the notification without requesting a turn. Internal notifications do not trigger other watches.
 

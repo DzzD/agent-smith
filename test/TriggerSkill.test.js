@@ -116,12 +116,27 @@ test('persists private, scoped trigger notifications and reconstructs the same m
     assert.deepEqual(owner.wakes, [sourceContext]);
     assert.deepEqual(other.wakes, []);
 
+    const control = owner.findSkillByToolName('send_internal_message');
+    const privateText = 'When relevant, notify the source stream. ]]> Keep this private.';
+    const sendInternal = (channel, targetId, message, context) =>
+      control.execute('send_internal_message', { channel, streamId: targetId, message }, context);
+    const watchedContext = { agentInput: watched, streamId: watchedStreamId };
+    await assert.rejects(sendInternal('matrix', 'other-only', privateText, sourceContext), /does not exist on this agent/);
+    await assert.rejects(sendInternal('browser_extension', streamId, 'x'.repeat(800), watchedContext), /event size limit/);
+    const incoming = await sendInternal('browser_extension', streamId, privateText, watchedContext);
+    await sendInternal('matrix', watchedStreamId, 'approuvé', sourceContext);
+    assert.deepEqual(owner.wakes, [sourceContext, sourceContext, watchedContext]);
+
     const restarted = new TriggerTestAgent('owner');
     restarted.eventManager = restarted.createEventManager();
     await restarted.eventManager.load();
     const history = await restarted.eventManager.getEvents('browser_extension', streamId);
     const notifications = history.filter(event => event.type === 'trigger_event');
     assert.deepEqual(notifications.map(event => event.data.triggerId), [trigger.id, quiet.id]);
+    assert.deepEqual(history.filter(event => event.type === 'internal_message').map(event => event.uuid), [incoming.eventId]);
+    const context = await restarted.eventManager.buildStreamEventsPrompt('browser_extension', streamId);
+    assert.match(context.at(-1).content, /<internal_message from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
+    assert.match(context.at(-1).content, /When relevant, notify the source stream\. \]\]\]\]><!\[CDATA\[> Keep this private\./);
     assert.deepEqual(notifications[0].data.event, JSON.parse(JSON.stringify(matched)));
     assert.equal(notifications[1].data.event.uuid, reaction.uuid);
     assert.deepEqual(restarted.eventManager.buildEventsPrompt(notifications), roundTrips);

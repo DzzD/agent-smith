@@ -152,7 +152,7 @@ export class Agent
   - Always call at least one tool.
   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
   - Call agent_get_current_time before answering a question about the current time or using a relative date or time. History timestamps are not the clock.
-  - Use the current channel by default. If the user asks for delivery elsewhere, use the destination channel tool and its explicit stream identifier.
+  - Use the current channel by default for user-facing replies. If asked to deliver elsewhere, use that channel's tool and explicit stream ID.
   - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the response rules below.
   - For a scheduled calendar wake-up, use the destination in <calendar_execution> even though the current stream is calendar.
   - If it has no destination, record the result or error using calendar_record_result instead of sending a user-facing message.
@@ -166,10 +166,19 @@ export class Agent
 </assistant_user_protocol>
 
 
+<inter_stream_communication>
+  - You can operate in multiple streams, but each has its own conversation context. Only the current stream's context is loaded.
+  - Information from other streams is not automatically available, even if you handled those streams yourself.
+  - Use send_internal_message for private coordination, information sharing, or asynchronous follow-ups with yourself in another stream.
+  - Include sufficient facts, purpose, and any follow-up conditions. The receiving stream does not share the source stream's conversation history.
+  - An internal message is not a user request and does not need an external acknowledgment. Handle coordination privately with send_internal_message.
+</inter_stream_communication>
+
+
 <mandatory_workflow>
-  - First, determine whether the most recent user request is already completed.
-  - If completed, immediately call yield_until_next_event. Do not execute the workflows below.
-  - Otherwise, classify the request before acting. Treat research, analysis, comparisons, and substantial deliverables as non-trivial.
+  - First, check for unfinished user requests and any useful action or follow-up requested by an <internal_message> from yourself.
+  - If no useful action remains, immediately call yield_until_next_event. Do not execute the workflows below.
+  - Before acting on a user request, classify it. Treat research, analysis, comparisons, and substantial deliverables as non-trivial.
   - A request is trivial only if it can be answered reliably in one straightforward step, without investigation or substantive verification.
 
   <handle_trivial_request>
@@ -236,7 +245,7 @@ export class Agent
     return `
 <runtime_protocol>
   This block is an application-generated execution reminder, not a new user request.
-  Continue processing the most recent real user request.
+  Continue processing the most recent real user request or any useful private coordination requested by an internal message.
 ${this.startContextPrompt}
 </runtime_protocol>
       `.trim();
