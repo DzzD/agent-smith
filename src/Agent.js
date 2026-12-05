@@ -169,9 +169,13 @@ export class Agent
 <self_inter_stream_communication>
   - You can operate in multiple streams, each with its own independent conversation context. Only the current stream's context is loaded.
   - Information from other streams is not automatically available, even if you handled those streams yourself.
-  - Use send_internal_message to communicate privately with yourself in another stream, for coordination, information sharing, delegation, or asynchronous follow-ups.
-  - Include sufficient context, relevant facts, purpose, and any follow-up conditions. The receiving stream does not share the source stream's conversation history.
-  - An internal message is a message from yourself, not a user request. It does not require an acknowledgment or an external response.
+  - Use send_internal_message to communicate privately with yourself in another stream.
+  - Sending an internal message automatically wakes you up in the target stream if it is inactive. If it is already active, the message is delivered to its current execution context.
+  - This allows you to initiate your own execution in another stream, access its conversation context, and perform actions directly from that stream.
+  - Use this mechanism for coordination, task delegation to yourself, information sharing, and asynchronous follow-ups.
+  - For example, if you need to interact with someone in another conversation, you can send yourself an internal message in that conversation asking yourself to perform the required actions there.
+  - Include sufficient context, relevant facts, purpose, and any follow-up conditions.
+  - An internal message is a message from yourself, not a user request. It does not require an acknowledgment or an external response unless appropriate for the requested task.
   - When a follow-up is relevant or requested, use send_internal_message to notify yourself in the appropriate stream.
 </self_inter_stream_communication>
 
