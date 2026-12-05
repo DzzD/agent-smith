@@ -40,24 +40,20 @@ test('lists registered communication sources once, even without message history'
   assert.deepEqual(await skill.execute(toolName), { sources: ['matrix', 'browser_extension', 'webchat', 'whatsapp'] });
 });
 
-test('exposes the current server instant and applies the requested time zone', async () =>
+test('appends the current server instant in the agent time zone and refreshes it on each build', (t) =>
 {
-  const agent = new Agent({ timeZone: 'Asia/Tokyo' });
-  const toolName = 'agent_get_current_time';
-  const skill = agent.findSkillByToolName(toolName);
-  const before = Date.now();
-  const result = await skill.execute(toolName, { timeZone: 'Europe/Paris' });
-  const instant = Date.parse(result.utc);
-  assert.ok(instant >= before && instant <= Date.now());
-  assert.equal(result.timeZone, 'Europe/Paris');
-  assert.match(result.local, /\+0[12]:00$/);
-  assert.equal(Date.parse(result.local), Math.floor(instant / 1000) * 1000);
-  const defaultResult = await skill.execute(toolName);
-  assert.equal(defaultResult.timeZone, 'Asia/Tokyo');
-  assert.match(defaultResult.local, /\+09:00$/);
-  assert.match(agent.startContextPrompt, /default time zone is Asia\/Tokyo/);
+  const agent = new Agent({ timeZone: 'Europe/Paris' });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-29T00:59:59.123Z') });
+
+  const before = agent.buildEndContextPrompt('user');
+  assert.match(before, /<current_datetime>2026-03-29T01:59:59\.123\+01:00<\/current_datetime>\s*<\/runtime_protocol>$/);
+
+  t.mock.timers.tick(1000);
+  const after = agent.buildEndContextPrompt('tool');
+  assert.match(after, /<current_datetime>2026-03-29T03:00:00\.123\+02:00<\/current_datetime>\s*<\/runtime_protocol>$/);
+  assert.match(agent.startContextPrompt, /default time zone is Europe\/Paris/);
+  assert.equal(agent.findSkillByToolName('agent_get_current_time'), null);
   assert.throws(() => new Agent({ timeZone: 'Invalid/Zone' }), /IANA time zone/);
-  await assert.rejects(skill.execute(toolName, { timeZone: 'Invalid/Zone' }), /valid IANA time zone/);
 });
 
 test('isolates equal stream ids across channels', async () =>
@@ -79,6 +75,26 @@ test('isolates equal stream ids across channels', async () =>
   ]);
 
   assert.deepEqual(new Set(agent.processed), new Set(['matrix:same-id', 'webchat:same-id']));
+});
+
+test('renders stored cross-stream instructions with their source and CDATA intact', () =>
+{
+  const agent = new Agent();
+  const [entry] = agent.createEventManager().buildEventsPrompt([{
+    type: 'internal_message',
+    sourceChannel: 'matrix',
+    sourceStreamId: 'review"&<ops>',
+    data: 'Ask for a date.\nWhen they reply, report it. ]]> Keep this private.',
+  }]);
+
+  assert.deepEqual(entry, {
+    role: 'user',
+    content: [
+      '<self_instruction from="yourself" sourceChannel="matrix" sourceStreamId="review&quot;&amp;&lt;ops&gt;">',
+      '<![CDATA[Ask for a date.\nWhen they reply, report it. ]]]]><![CDATA[> Keep this private.]]>',
+      '</self_instruction>',
+    ].join('\n'),
+  });
 });
 
 test('internal messages wake an idle stream and queue behind its running turn', { timeout: 3000 }, async (t) =>
@@ -117,18 +133,21 @@ test('internal messages wake an idle stream and queue behind its running turn', 
     else secondTurn.resolve();
   };
 
-  const tool = agent.findSkillByToolName('send_internal_message');
-  const send = (message, overrides) => tool.execute('send_internal_message', { channel: 'webchat', streamId, message, ...overrides },
+  const toolName = 'inject_stream_instruction';
+  const tool = agent.findSkillByToolName(toolName);
+  assert.equal(agent.findSkillByToolName('send_internal_message'), null);
+  assert.equal(agent.getHumanReadableToolAction(toolName), '');
+  const inject = (message, overrides) => tool.execute(toolName, { channel: 'webchat', streamId, message, ...overrides },
     { agentInput: source, streamId });
-  await assert.rejects(send('Unknown conversation', { streamId: 'missing' }), /does not exist/);
-  await assert.rejects(send('Unknown channel', { channel: 'other' }), /not registered/);
-  await assert.rejects(send('Same stream', { channel: 'matrix' }), /different stream/);
+  await assert.rejects(inject('Unknown conversation', { streamId: 'missing' }), /does not exist/);
+  await assert.rejects(inject('Unknown channel', { channel: 'other' }), /not registered/);
+  await assert.rejects(inject('Same stream', { channel: 'matrix' }), /different stream/);
   assert.deepEqual(events, []);
   assert.deepEqual(turns, []);
 
-  assert.deepEqual(await send('First update'), { ok: true, eventId: 'event-1' });
+  assert.deepEqual(await inject('First update'), { ok: true, eventId: 'event-1' });
   await firstTurn.promise;
-  assert.deepEqual(await send('Second update'), { ok: true, eventId: 'event-2' });
+  assert.deepEqual(await inject('Second update'), { ok: true, eventId: 'event-2' });
   assert.deepEqual(turns, [['First update']]);
   assert.equal(agent.pendingStreams.has(agent.getStreamKey(target, streamId)), true);
   releaseTurn.resolve();

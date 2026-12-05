@@ -71,7 +71,7 @@ export class CalendarSkill extends AgentSkill
   {
     return `
     - Use calendar_schedule for reminders or future work. Write self-contained free-text instructions in the user's language.
-    - For relative times such as "in 20 minutes" or "tomorrow", call agent_get_current_time first. Do not use timestamps from the conversation.
+    - For relative times such as "in 20 minutes" or "tomorrow", use <current_datetime> at the end of the context, not conversation timestamps.
     - For one-shot events use kind=once and runAt with a UTC offset, e.g. 2026-12-08T15:00:00+01:00.
     - For repeated events use kind=recurring, startAt without offset, timeZone (e.g. Europe/Paris), and rrule without an RRULE: prefix.
     - startAt must be the first actual occurrence and match the rule. Use the agent's default time zone unless the user specifies another.

@@ -24,15 +24,23 @@ Additional services can be registered on the same server. The planned `/statisti
 
 Call `browser_extension_inspect_dom` with `{}` to read the start of the shared page, or pass a CSS `selector` to narrow the scope. Omit `selector` rather than passing `"None"`. The excerpt and its metadata share the agent's reading budget. `characterCount` and `lineCount` describe the returned excerpt; `totalLength` is the full text length of the inspected page or section. Pass `nextStart` as `start` with the same selector and omit `end` to continue. When `metadataTruncated` is true, use a narrower selector to retrieve more relevant metadata. The browser extension separately caps the serialized action response at 64 KiB of UTF-8.
 
-## Internal messages between streams
+## Injecting instructions into another stream
 
-Use `send_internal_message` to send yourself a private message in another existing stream of the same agent. Each stream has an independent conversation context, so include the facts and purpose the receiving stream needs. For example:
+Use `inject_stream_instruction` to add private instructions to another existing stream of the same agent so it can act from that stream's context. Include relevant facts, any action to take now, and what to do when future messages arrive. Streams do not share conversation history. For example:
 
 ```json
-{"channel":"webchat","streamId":"release-review","message":"When the release date is confirmed, notify yourself in the source stream so you can update the rollout plan."}
+{"channel":"webchat","streamId":"release-review","message":"Ask the reviewers for the release date. When they confirm it, use inject_stream_instruction to add the date to the source stream and ask yourself to update the rollout plan there."}
 ```
 
-The source channel and stream are inferred from the current execution context. The message is persisted in the receiving stream and rendered in its context as `<self_internal_message from="yourself">` with the source identifiers. It wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
+The instruction is persisted in the target stream and rendered in its context as an instruction from yourself, not an incoming user message. The source channel and stream ID are inferred from the current execution context:
+
+```xml
+<self_instruction from="yourself" sourceChannel="matrix" sourceStreamId="release-planning">
+<![CDATA[Ask the reviewers for the release date. When they confirm it, add the date to the source stream.]]>
+</self_instruction>
+```
+
+The instruction wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
 
 ## Event triggers
 
@@ -47,6 +55,10 @@ Filters are combined with AND. `senderId`, `messageId` and `parentMessageId` mat
 Use triggers for explicit monitoring of external input events, not to send messages between the agent's own streams. Internal messages do not match triggers. Delete a trigger when monitoring is no longer needed.
 
 Notifications are persisted as private `<triggerEvent>` entries in the destination’s model context, not displayed as chat messages. Each includes a complete copy of the event **as persisted**: content already omitted by the original event’s size limit is not restored, and attachment references do not transfer the files. The agent normally wakes through the destination input; set `wakeUp: false` to save the notification without requesting a turn. Internal notifications do not trigger other watches.
+
+## Current date and time
+
+Each model request ends with a fresh `<current_datetime>` timestamp in the agent's configured `timeZone`, including the UTC offset. The agent uses it as the reference for relative dates and times without a separate tool call.
 
 ## Agent size budgets
 

@@ -487,9 +487,9 @@ export class AgentEventManager
         messages.push({
           role: 'user',
           content: [
-            `<self_internal_message from="yourself" sourceChannel="${sourceChannel}" sourceStreamId="${sourceStreamId}">`,
+            `<self_instruction from="yourself" sourceChannel="${sourceChannel}" sourceStreamId="${sourceStreamId}">`,
             `<![CDATA[${AgentUtils.escapeCdata(event.data)}]]>`,
-            '</self_internal_message>',
+            '</self_instruction>',
           ].join('\n'),
         });
         continue;

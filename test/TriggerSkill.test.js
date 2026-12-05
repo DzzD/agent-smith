@@ -116,15 +116,15 @@ test('persists private, scoped trigger notifications and reconstructs the same m
     assert.deepEqual(owner.wakes, [sourceContext]);
     assert.deepEqual(other.wakes, []);
 
-    const control = owner.findSkillByToolName('send_internal_message');
+    const toolName = 'inject_stream_instruction';
+    const control = owner.findSkillByToolName(toolName);
     const privateText = 'When relevant, notify the source stream. ]]> Keep this private.';
-    const sendInternal = (channel, targetId, message, context) =>
-      control.execute('send_internal_message', { channel, streamId: targetId, message }, context);
+    const inject = (channel, targetId, message, context) => control.execute(toolName, { channel, streamId: targetId, message }, context);
     const watchedContext = { agentInput: watched, streamId: watchedStreamId };
-    await assert.rejects(sendInternal('matrix', 'other-only', privateText, sourceContext), /does not exist on this agent/);
-    await assert.rejects(sendInternal('browser_extension', streamId, 'x'.repeat(800), watchedContext), /event size limit/);
-    const incoming = await sendInternal('browser_extension', streamId, privateText, watchedContext);
-    await sendInternal('matrix', watchedStreamId, 'approuvé', sourceContext);
+    await assert.rejects(inject('matrix', 'other-only', privateText, sourceContext), /does not exist on this agent/);
+    await assert.rejects(inject('browser_extension', streamId, 'x'.repeat(800), watchedContext), /event size limit/);
+    const incoming = await inject('browser_extension', streamId, privateText, watchedContext);
+    await inject('matrix', watchedStreamId, 'approuvé', sourceContext);
     assert.deepEqual(owner.wakes, [sourceContext, sourceContext, watchedContext]);
 
     const restarted = new TriggerTestAgent('owner');
@@ -135,8 +135,8 @@ test('persists private, scoped trigger notifications and reconstructs the same m
     assert.deepEqual(notifications.map(event => event.data.triggerId), [trigger.id, quiet.id]);
     assert.deepEqual(history.filter(event => event.type === 'internal_message').map(event => event.uuid), [incoming.eventId]);
     const context = await restarted.eventManager.buildStreamEventsPrompt('browser_extension', streamId);
-    assert.match(context.at(-1).content, /<self_internal_message from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
-    assert.ok(context.at(-1).content.endsWith('</self_internal_message>'));
+    assert.match(context.at(-1).content, /<self_instruction from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
+    assert.ok(context.at(-1).content.endsWith('</self_instruction>'));
     assert.match(context.at(-1).content, /When relevant, notify the source stream\. \]\]\]\]><!\[CDATA\[> Keep this private\./);
     assert.deepEqual(notifications[0].data.event, JSON.parse(JSON.stringify(matched)));
     assert.equal(notifications[1].data.event.uuid, reaction.uuid);
