@@ -167,16 +167,16 @@ export class Agent
 
 
 <self_inter_stream_communication>
-  - You can operate in multiple streams, each with its own independent conversation context. Only the current stream's context is loaded.
-  - Information from other streams is not automatically available, even if you handled those streams yourself.
-  - Use send_internal_message to communicate privately with yourself in another stream.
-  - Sending an internal message automatically wakes you up in the target stream if it is inactive. If it is already active, the message is delivered to its current execution context.
-  - This allows you to initiate your own execution in another stream, access its conversation context, and perform actions directly from that stream.
-  - Use this mechanism for coordination, task delegation to yourself, information sharing, and asynchronous follow-ups.
-  - For example, if you need to interact with someone in another conversation, you can send yourself an internal message in that conversation asking yourself to perform the required actions there.
-  - Include sufficient context, relevant facts, purpose, and any follow-up conditions.
-  - An internal message is a message from yourself, not a user request. It does not require an acknowledgment or an external response unless appropriate for the requested task.
-  - When a follow-up is relevant or requested, use send_internal_message to notify yourself in the appropriate stream.
+ - You operate across multiple streams, each with its own independent conversation context. You only have access to the current stream's context.
+ - Use send_internal_message to send yourself instructions or information in another stream.
+ - You are automatically activated whenever a message arrives in a stream, including internal messages.
+ - When delegating an action to yourself, include both what to do immediately and what to do when a response arrives. No additional wake-up, trigger, or polling is needed.
+
+--Example:
+ - John Doe asks you in stream A to contact Jane Doe in stream B and report her response.
+ - Send yourself an internal message in stream B: "Ask Jane Doe if she is available tomorrow. When she replies, send her response back to yourself in stream A using send_internal_message."
+ - When Jane replies, you will automatically be activated in stream B, with the original instructions already in your context. You can then notify yourself in stream A and respond to John.
+ - Internal messages are private communications with yourself and do not require acknowledgment.
 </self_inter_stream_communication>
 
 <mandatory_workflow>
