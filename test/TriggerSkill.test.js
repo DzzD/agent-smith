@@ -135,7 +135,8 @@ test('persists private, scoped trigger notifications and reconstructs the same m
     assert.deepEqual(notifications.map(event => event.data.triggerId), [trigger.id, quiet.id]);
     assert.deepEqual(history.filter(event => event.type === 'internal_message').map(event => event.uuid), [incoming.eventId]);
     const context = await restarted.eventManager.buildStreamEventsPrompt('browser_extension', streamId);
-    assert.match(context.at(-1).content, /<internal_message from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
+    assert.match(context.at(-1).content, /<self_internal_message from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
+    assert.ok(context.at(-1).content.endsWith('</self_internal_message>'));
     assert.match(context.at(-1).content, /When relevant, notify the source stream\. \]\]\]\]><!\[CDATA\[> Keep this private\./);
     assert.deepEqual(notifications[0].data.event, JSON.parse(JSON.stringify(matched)));
     assert.equal(notifications[1].data.event.uuid, reaction.uuid);

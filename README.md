@@ -32,7 +32,7 @@ Use `send_internal_message` to send yourself a private message in another existi
 {"channel":"webchat","streamId":"release-review","message":"When the release date is confirmed, notify yourself in the source stream so you can update the rollout plan."}
 ```
 
-The source channel and stream are inferred from the current execution context. The message is persisted in the receiving stream as an `<internal_message from="yourself">` with the source identifiers. It wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
+The source channel and stream are inferred from the current execution context. The message is persisted in the receiving stream and rendered in its context as `<self_internal_message from="yourself">` with the source identifiers. It wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
 
 ## Event triggers
 

@@ -166,17 +166,17 @@ export class Agent
 </assistant_user_protocol>
 
 
-<inter_stream_communication>
-  - You can operate in multiple streams, but each has its own conversation context. Only the current stream's context is loaded.
+<self_inter_stream_communication>
+  - You can operate in multiple streams, each with its own independent conversation context. Only the current stream's context is loaded.
   - Information from other streams is not automatically available, even if you handled those streams yourself.
-  - Use send_internal_message for private coordination, information sharing, or asynchronous follow-ups with yourself in another stream.
-  - Include sufficient facts, purpose, and any follow-up conditions. The receiving stream does not share the source stream's conversation history.
-  - An internal message is not a user request and does not need an external acknowledgment. Handle coordination privately with send_internal_message.
-</inter_stream_communication>
-
+  - Use send_internal_message to communicate privately with yourself in another stream, for coordination, information sharing, delegation, or asynchronous follow-ups.
+  - Include sufficient context, relevant facts, purpose, and any follow-up conditions. The receiving stream does not share the source stream's conversation history.
+  - An internal message is a message from yourself, not a user request. It does not require an acknowledgment or an external response.
+  - When a follow-up is relevant or requested, use send_internal_message to notify yourself in the appropriate stream.
+</self_inter_stream_communication>
 
 <mandatory_workflow>
-  - First, check for unfinished user requests and any useful action or follow-up requested by an <internal_message> from yourself.
+  - First, check for unfinished user requests and any useful action or follow-up requested by a <self_internal_message> from yourself.
   - If no useful action remains, immediately call yield_until_next_event. Do not execute the workflows below.
   - Before acting on a user request, classify it. Treat research, analysis, comparisons, and substantial deliverables as non-trivial.
   - A request is trivial only if it can be answered reliably in one straightforward step, without investigation or substantive verification.
