@@ -393,19 +393,20 @@ export class WebChatSkill extends AgentSkill
   {
     const callStartedAt = Date.now();
     const streamId = args.streamId;
+    const sourceStreamId = context.streamId;
     const rawMessage = typeof args.message === 'string' ? args.message : '';
     const format = args.format;
     const normalizedFormat = String(format ?? '').trim().toLowerCase();
-    let attachments = await this.resolveAttachments(args.files, streamId, context);
-    attachments = await this.resolveHtmlAttachmentReferences(attachments, streamId, context);
+    let attachments = await this.resolveAttachments(args.files, sourceStreamId, context);
+    attachments = await this.resolveHtmlAttachmentReferences(attachments, sourceStreamId, context);
     const inlineImageHtml = this.buildInlineImageHtmlFromAttachments(attachments);
     const message = normalizedFormat === 'miniframe'
       ? rawMessage
-      : await this.beforeSendMessage(rawMessage, streamId, context);
+      : await this.beforeSendMessage(rawMessage, sourceStreamId, context);
 
     if (normalizedFormat === 'miniframe')
     {
-      attachments = await this.resolveMiniframeAttachmentsForMessage(message, streamId, attachments, context);
+      attachments = await this.resolveMiniframeAttachmentsForMessage(message, sourceStreamId, attachments, context);
     }
 
     const hasMessageContent = String(message ?? '').trim().length > 0;
@@ -459,6 +460,7 @@ export class WebChatSkill extends AgentSkill
   async send_webchat_miniframe_file(args = {}, context = {})
   {
     const streamId = String(args.streamId ?? '').trim();
+    const sourceStreamId = context.streamId;
     const tempFileName = String(args.tempFileName ?? '').trim();
     const rawMessageId = typeof args.messageId === 'string' ? args.messageId.trim() : '';
     const normalizedMessageId = rawMessageId.toLowerCase() === 'null' ? '' : rawMessageId;
@@ -476,7 +478,7 @@ export class WebChatSkill extends AgentSkill
       throw new Error('tempFileName is required.');
     }
 
-    const file = await this.tempFileManagerSkill._getFile(tempFileName, streamId, true, context);
+    const file = await this.tempFileManagerSkill._getFile(tempFileName, sourceStreamId, true, context);
     const mimeType = String(file?.mimeType ?? '').trim().toLowerCase();
 
     if (!mimeType.startsWith('text/html'))
@@ -497,9 +499,9 @@ export class WebChatSkill extends AgentSkill
           tempFileName,
           fileName: sourceFileName || null,
         },
-      ], streamId, context)
+      ], sourceStreamId, context)
       : [];
-    const attachments = await this.resolveMiniframeAttachmentsForMessage(miniframeHtml, streamId, sourceAttachments, context);
+    const attachments = await this.resolveMiniframeAttachmentsForMessage(miniframeHtml, sourceStreamId, sourceAttachments, context);
 
     const origin = AgentUtils.getMessageOrigin(context, 'webchat', streamId);
     const result = await this.webChatClient.sendMessage(
