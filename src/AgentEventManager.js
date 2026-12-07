@@ -584,6 +584,22 @@ export class AgentEventManager
 
       if (type === 'output_message' || type === 'output_file')
       {
+        if (type === 'output_message' && event.metadata?.origin)
+        {
+          const messageId = AgentUtils.escapeXmlAttribute(event.messageId ?? '');
+          const parentMessageId = AgentUtils.escapeXmlAttribute(event.parentMessageId ?? '');
+          const attachmentNames = event.metadata.attachmentNames ?? [];
+          const attachments = attachmentNames.map(name => `<attachment name="${AgentUtils.escapeXmlAttribute(name)}" />`).join('\n');
+          messages.push({
+            role: 'assistant',
+            content: [
+              `<previously_sent_message messageId="${messageId}" parentMessageId="${parentMessageId}">`,
+              typeof event.data === 'string' ? AgentUtils.escapeXmlText(event.data) : '[Message content unavailable]',
+              attachments,
+              '</previously_sent_message>',
+            ].filter(Boolean).join('\n'),
+          });
+        }
         // Output events are already represented by tool_call/tool_result messages.
         // Keeping them as assistant text can nudge the model to continue its own prior response.
         continue;

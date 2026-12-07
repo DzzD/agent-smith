@@ -427,6 +427,10 @@ export class WebChatSkill extends AgentSkill
     const result = await this.webChatClient.sendMessage(
       streamId, effectiveMessage, effectiveFormat, parentMessageId, attachments, ...(origin ? [{ origin }] : []),
     );
+    if (origin)
+    {
+      await this.#recordCrossStreamMessage({ streamId, messageId: result.messageId, parentMessageId, origin, message: rawMessage, attachments });
+    }
 
     const endTimestampMs = Date.now();
     const endIsoTimestamp = new Date(endTimestampMs).toISOString();
@@ -436,16 +440,6 @@ export class WebChatSkill extends AgentSkill
     //   `[WEBCHAT][${endIsoTimestamp}][${endTimestampMs}] phase=tool_send_done streamId=${streamId} `
     //   + `messageId=${result.messageId} durationMs=${callDurationMs}`
     // );
-
-    //  this.#pushOutputEvent({
-    //   type: 'output_message',
-    //   streamId: roomId,
-    //   senderId: 'assistant',
-    //   senderName: this.agent.name,
-    //   dataType: 'text',
-    //   data: message,
-    //   prompt: '',
-    // });
 
     return {
       ok: true,
@@ -507,6 +501,10 @@ export class WebChatSkill extends AgentSkill
     const result = await this.webChatClient.sendMessage(
       streamId, miniframeHtml, 'miniframe', parentMessageId, attachments, ...(origin ? [{ origin }] : []),
     );
+    if (origin)
+    {
+      await this.#recordCrossStreamMessage({ streamId, messageId: result.messageId, parentMessageId, origin, message: miniframeHtml, attachments });
+    }
 
     return {
       ok: true,
@@ -518,6 +516,15 @@ export class WebChatSkill extends AgentSkill
       format: 'miniframe',
       ...(parentMessageId ? { parentMessageId } : {}),
     };
+  }
+
+  async #recordCrossStreamMessage({ streamId, messageId, parentMessageId, origin, message, attachments })
+  {
+    await this.agent.eventManager.push({
+      type: 'output_message', source: 'webchat', streamId, messageId, parentMessageId,
+      senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: message,
+      metadata: { origin, attachmentNames: attachments.map(({ fileName }) => fileName) },
+    });
   }
 
   async resolveAttachments(rawFiles, streamId, context = {})
