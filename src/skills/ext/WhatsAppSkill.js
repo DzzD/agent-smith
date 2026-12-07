@@ -122,6 +122,11 @@ export class WhatsAppSkill extends AgentSkill
 
     const sendResult = await this.whatsAppClient.sendMessage(recipientId, message);
     const messageId = this.whatsAppClient.extractMessageId(sendResult);
+    const origin = AgentUtils.getMessageOrigin(context, 'whatsapp', recipientId);
+    if (origin)
+    {
+      await this.agent?.getInputBySource?.('whatsapp')?.receiveCrossStreamMessage({ origin, streamId: recipientId, messageId, message });
+    }
 
     return {
       ok: true,

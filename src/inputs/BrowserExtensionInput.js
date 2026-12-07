@@ -101,11 +101,12 @@ export class BrowserExtensionInput extends AgentInput
     const files = filenames.length ? await this.#loadReplyFiles(filenames, context) : [];
     const text = String(message).slice(0, 8000);
     const origin = AgentUtils.getMessageOrigin(context, this.source, streamId);
-    const { sequence, attachments } = await this.#publishWithAttachments({
+    const { sequence, attachments, persistedEvent } = await this.#publishWithAttachments({
       type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent?.name || 'assistant',
       ...(parentMessageId ? { parentMessageId } : {}),
-      ...(origin ? { metadata: { origin } } : {}), dataType: format, data: text, url, prompt: '',
+      ...(origin ? { metadata: { origin, receivedCrossStream: true } } : {}), dataType: format, data: text, url, prompt: '',
     }, files);
+    if (origin) await this.activateCrossStreamOutput(persistedEvent);
     return { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
   }
 
@@ -136,8 +137,8 @@ export class BrowserExtensionInput extends AgentInput
   {
     if (!files.length)
     {
-      const { sequence } = await this.pushEvent(event);
-      return { sequence, attachments: [] };
+      const persistedEvent = await this.pushEvent(event);
+      return { sequence: persistedEvent.sequence, attachments: [], persistedEvent };
     }
     const manager = this.agent.skills.get('TempFileManagerSkill');
     if (!manager) throw new Error('browser extension attachments require TempFileManagerSkill.');
@@ -158,8 +159,8 @@ export class BrowserExtensionInput extends AgentInput
         }, context);
         attachments.push({ id: stored.uuid, name, mimeType, size: file.data.length, tempFileName, storedInTempFile: true });
       }
-      const { sequence } = await this.pushEvent({ ...event, attachments });
-      return { sequence, attachments };
+      const persistedEvent = await this.pushEvent({ ...event, attachments });
+      return { sequence: persistedEvent.sequence, attachments, persistedEvent };
     }
     catch (error)
     {

@@ -40,6 +40,8 @@ test('Matrix sends preserve the origin when crossing channels or rooms', async (
   const client = new MatrixClient({ matrixServerUrl: 'https://example.test', accessToken: 'test-token' });
   client.client = { sendMessage: async (id, payload) => sent.push({ id, payload }) };
   const skill = new MatrixSkill({ matrixClient: client });
+  const received = [];
+  skill.agent = { getInputBySource: () => ({ receiveCrossStreamMessage: async event => received.push(event) }) };
   const args = { roomId, message: 'Bonjour' };
 
   await skill.send_matrix_message(args, { streamId: roomId, agentInput: { source: 'webchat' } });
@@ -54,6 +56,10 @@ test('Matrix sends preserve the origin when crossing channels or rooms', async (
   ]);
   assert.equal(sent[1].payload['m.relates_to']['m.in_reply_to'].event_id, '$parent');
   assert.ok(sent.every(({ payload }) => payload.body === 'Bonjour'));
+  assert.deepEqual(received.map(({ origin, streamId, message }) => ({ origin, streamId, message })), [
+    { origin: { source: 'webchat', streamId: roomId }, streamId: roomId, message: 'Bonjour' },
+    { origin: { source: 'matrix', streamId: '!origin:example.test' }, streamId: roomId, message: 'Bonjour' },
+  ]);
 });
 
 for (const hideProfile of [false, true])

@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
+import { randomUUID } from 'node:crypto';
 import { AgentEventManager } from './AgentEventManager.js';
 import { AgentUtils } from './AgentUtils.js';
 
@@ -129,6 +130,36 @@ export class AgentInput
     {
       this.agent.onInput({ agentInput: this, streamId: sourceStreamId });
     }
+  }
+
+  async receiveCrossStreamMessage({ origin, streamId, messageId, parentMessageId, message, attachments = [] })
+  {
+    if (!origin || (origin.source === this.source && origin.streamId === streamId)) return;
+
+    const files = [];
+    for (const { fileName, mimeType, dataBase64 } of attachments)
+    {
+      const data = Buffer.from(dataBase64, 'base64');
+      const extension = AgentUtils.getFileExtension(fileName) || AgentUtils.getExtensionFromMimeType(mimeType, 'file');
+      const tempFileName = AgentUtils.buildTempAttachmentPath({ source: this.source, streamId, messageId: randomUUID(), fileName, extension });
+      await this.agent.skills.get('TempFileManagerSkill').createFile(
+        { streamId, tempFileName, mimeType, data }, { agentInput: this, streamId },
+      );
+      files.push({ tempFileName, name: fileName, mimeType, size: data.length });
+    }
+
+    const event = await this.pushEvent({
+      type: 'input_message', streamId, messageId: messageId ?? null, parentMessageId: parentMessageId || null,
+      senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: message,
+      metadata: { origin }, ...(files.length ? { attachments: files } : {}),
+    });
+    if (event) this.agent.onInput({ agentInput: this, streamId });
+  }
+
+  async activateCrossStreamOutput(event)
+  {
+    await this._observeTriggerEvent({ ...event, type: 'input_message' });
+    this.agent.onInput({ agentInput: this, streamId: event.streamId });
   }
 
   async answer(streamId, message)

@@ -121,9 +121,10 @@ test('notifies two authenticated views of the same chat after a message is persi
 test('persists and signals a message from Matrix without an active browser extension request', async (t) =>
 {
   const events = [];
+  const wakes = [];
   const { input, streamId, request } = await startBrowserExtension(t, {
     eventManager: { push: async event => ({ ...event, sequence: events.push(event) }) },
-    onInput: () => assert.fail('An outgoing message must not wake the agent.'),
+    onInput: (wake) => wakes.push({ ...wake, persistedCount: events.length }),
   });
   const matrixContext = { streamId: 'matrix-room', agentInput: { source: 'matrix' } };
   assert.deepEqual(await input.listStreams(), [{ streamId, label: 'Conversation browser extension' }]);
@@ -141,7 +142,9 @@ test('persists and signals a message from Matrix without an active browser exten
     assert.equal(events[0].type, 'output_message');
     assert.equal(events[0].data, 'Hello from Matrix');
     assert.equal(events[0].parentMessageId, undefined);
-    assert.deepEqual(events[0].metadata, { origin: { source: 'matrix', streamId: 'matrix-room' } });
+    assert.deepEqual(events[0].metadata, { origin: { source: 'matrix', streamId: 'matrix-room' }, receivedCrossStream: true });
+    assert.deepEqual(wakes, [{ agentInput: input, streamId, persistedCount: 1 }]);
+    assert.equal(new Agent().createEventManager().buildEventsPrompt(events)[0].role, 'user');
   }
   finally
   {

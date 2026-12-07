@@ -429,7 +429,9 @@ export class WebChatSkill extends AgentSkill
     );
     if (origin)
     {
-      await this.#recordCrossStreamMessage({ streamId, messageId: result.messageId, parentMessageId, origin, message: rawMessage, attachments });
+      await this.agent.getInputBySource?.('webchat')?.receiveCrossStreamMessage({
+        origin, streamId, messageId: result.messageId, parentMessageId, message: rawMessage, attachments,
+      });
     }
 
     const endTimestampMs = Date.now();
@@ -503,7 +505,9 @@ export class WebChatSkill extends AgentSkill
     );
     if (origin)
     {
-      await this.#recordCrossStreamMessage({ streamId, messageId: result.messageId, parentMessageId, origin, message: miniframeHtml, attachments });
+      await this.agent.getInputBySource?.('webchat')?.receiveCrossStreamMessage({
+        origin, streamId, messageId: result.messageId, parentMessageId, message: miniframeHtml, attachments,
+      });
     }
 
     return {
@@ -516,15 +520,6 @@ export class WebChatSkill extends AgentSkill
       format: 'miniframe',
       ...(parentMessageId ? { parentMessageId } : {}),
     };
-  }
-
-  async #recordCrossStreamMessage({ streamId, messageId, parentMessageId, origin, message, attachments })
-  {
-    await this.agent.eventManager.push({
-      type: 'output_message', source: 'webchat', streamId, messageId, parentMessageId,
-      senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: message,
-      metadata: { origin, attachmentNames: attachments.map(({ fileName }) => fileName) },
-    });
   }
 
   async resolveAttachments(rawFiles, streamId, context = {})

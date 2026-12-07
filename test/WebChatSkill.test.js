@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
+import { AgentInput } from '../src/AgentInput.js';
 import { WebChatSkill } from '../src/skills/ext/WebChatSkill.js';
 
 test('WebChat sends attachments and HTML references from the calling stream to the requested recipient', async (contextTest) =>
@@ -20,8 +21,16 @@ test('WebChat sends attachments and HTML references from the calling stream to t
     const data = sourceStreamId === context.streamId ? image : Buffer.from('destination bytes');
     return { mimeType: 'image/jpeg', data };
   });
-  const push = contextTest.mock.fn(async () => {});
-  skill.agent = { skills: new Map([['TempFileManagerSkill', { _getFile }]]), eventManager: { push } };
+  const agent = new Agent();
+  const input = new AgentInput({ source: 'webchat' });
+  agent.registerInput(input);
+  skill.agent = agent;
+  const push = contextTest.mock.fn(async event => ({ ...event, streamUuid: 'destination' }));
+  agent.eventManager = { push };
+  const createFile = contextTest.mock.fn(async () => {});
+  agent.skills.set('TempFileManagerSkill', { _getFile, createFile, attachFilesToEvent: async () => {} });
+  const observe = contextTest.mock.method(agent.triggerManager, 'observe', async () => {});
+  const wake = contextTest.mock.method(agent, 'onInput', () => {});
 
   await skill.send_webchat_message({ streamId, format: 'text', message: 'Report', files: [{ tempFileName: imageName }] }, context);
   await skill.send_webchat_message({ streamId, format: 'html', message: html, files: [{ tempFileName: frameName }] }, context);
@@ -30,24 +39,21 @@ test('WebChat sends attachments and HTML references from the calling stream to t
 
   assert.equal(sendMessage.mock.calls.length, 4);
   assert.equal(push.mock.calls.length, 4);
-  for (const { arguments: [event] } of push.mock.calls)
-  {
-    assert.equal(event.source, 'webchat');
-    assert.equal(event.streamId, streamId);
-    assert.equal(event.messageId, 'sent');
-    assert.equal(event.type, 'output_message');
-    assert.ok(event.metadata.attachmentNames.includes('report.jpg'));
-  }
-  assert.equal(push.mock.calls[0].arguments[0].data, 'Report');
-  const manager = new Agent().createEventManager();
-  const crossStreamEvent = push.mock.calls[0].arguments[0];
-  assert.deepEqual(manager.buildEventsPrompt([crossStreamEvent, { type: 'output_message', data: 'Ordinary output' }]), [{
-    role: 'assistant',
-    content: '<previously_sent_message messageId="sent" parentMessageId="">\nReport\n<attachment name="report.jpg" />\n</previously_sent_message>',
-  }]);
-  for (const { arguments: [recipient, , , , attachments] } of sendMessage.mock.calls)
+  assert.equal(observe.mock.calls.length, 4);
+  assert.deepEqual(wake.mock.calls.map(call => call.arguments[0]), Array(4).fill({ agentInput: input, streamId }));
+  const [received] = push.mock.calls[0].arguments;
+  assert.equal(received.type, 'input_message');
+  assert.equal(received.data, 'Report');
+  assert.equal(received.streamId, streamId);
+  const [localFile] = received.attachments;
+  const [storedFile, storageContext] = createFile.mock.calls[0].arguments;
+  assert.equal(localFile.tempFileName, storedFile.tempFileName);
+  assert.deepEqual(storedFile.data, image);
+  assert.deepEqual(storageContext, { agentInput: input, streamId });
+  for (const { arguments: [recipient, , , , attachments, metadata] } of sendMessage.mock.calls)
   {
     assert.equal(recipient, streamId);
+    assert.deepEqual(metadata, { origin: { source: 'webchat', streamId: context.streamId } });
     assert.equal(attachments.find(file => file.tempFileName === imageName)?.dataBase64, image.toString('base64'));
   }
   assert.match(sendMessage.mock.calls[1].arguments[1], /src="data:image\/jpeg;base64,/);
@@ -58,7 +64,7 @@ test('WebChat sends attachments and HTML references from the calling stream to t
     assert.equal(fileContext, context);
   }
   await skill.send_webchat_message({ streamId: context.streamId, format: 'text', message: 'Local' }, context);
-  assert.equal(push.mock.calls.length, 4);
+  assert.equal(sendMessage.mock.calls.at(-1).arguments.length, 5);
 
   sendMessage.mock.mockImplementation(async () =>
   {
@@ -66,4 +72,5 @@ test('WebChat sends attachments and HTML references from the calling stream to t
   });
   await assert.rejects(skill.send_webchat_message({ streamId, format: 'text', message: 'Rejected' }, context), /WebChat rejected/);
   assert.equal(push.mock.calls.length, 4);
+  assert.equal(wake.mock.calls.length, 4);
 });

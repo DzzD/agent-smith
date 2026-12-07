@@ -388,6 +388,7 @@ export class MatrixSkill extends AgentSkill
       : await this.matrixClient.sendMessage(roomId, message, true, ...metadata);
 
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
+    await this.#receiveCrossStreamMessage({ origin, streamId: roomId, messageId: sentMessageId, parentMessageId, message });
 
     // this.#pushOutputEvent({
     //   type: 'output_message',
@@ -418,6 +419,7 @@ export class MatrixSkill extends AgentSkill
     const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
     const sendResult = await this.matrixClient.sendNotice(roomId, message, true, ...(origin ? [{ origin }] : []));
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
+    await this.#receiveCrossStreamMessage({ origin, streamId: roomId, messageId: sentMessageId, message });
 
     return {
       ok: true,
@@ -457,9 +459,10 @@ export class MatrixSkill extends AgentSkill
 
     const fileName = args.fileName?.trim() || args.tempFileName.split('/').pop();
 
+    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
     if (message)
     {
-      await this.matrixClient.sendMessage(roomId, this.#sanitizeMatrixHtml(message), true);
+      await this.send_matrix_message({ roomId, message }, context);
     }
 
     let fileSendResult;
@@ -475,6 +478,13 @@ export class MatrixSkill extends AgentSkill
 
     const fileMessageId = this.matrixClient.extractMessageId(fileSendResult);
     const resultSize = Number.isFinite(fileSendResult?.size) ? fileSendResult.size : buffer.length;
+    if (origin)
+    {
+      await this.#receiveCrossStreamMessage({
+        origin, streamId: roomId, messageId: fileMessageId, parentMessageId: replyMessageId, message: '',
+        attachments: [{ fileName, mimeType: file.mimeType, dataBase64: buffer.toString('base64') }],
+      });
+    }
 
     return {
       ok: true,
@@ -487,6 +497,11 @@ export class MatrixSkill extends AgentSkill
       size: resultSize,
       ...(fileMessageId ? { messageId: fileMessageId } : {}),
     };
+  }
+
+  async #receiveCrossStreamMessage(message)
+  {
+    if (message.origin) await this.agent?.getInputBySource?.('matrix')?.receiveCrossStreamMessage(message);
   }
 
   async load_matrix_message(args = {}, context = {})

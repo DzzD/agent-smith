@@ -486,7 +486,7 @@ export class AgentEventManager
         continue;
       }
 
-      if (type === 'input_message')
+      if (type === 'input_message' || (type === 'output_message' && event.metadata?.receivedCrossStream === true))
       {
         const senderName = event.senderName || event.senderId || 'Unknown';
         const channel = event.channel || event.source || 'unknown';
