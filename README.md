@@ -38,6 +38,8 @@ To follow up asynchronously from stream A, create a narrowly filtered trigger in
 
 Triggers survive restarts. A match wakes the originating stream with a private `<trigger_event>` carrying `triggerId`, `channel`, `streamId`, and `eventId`, not the matched event content. Use `agent_context_get_stream_event` with the last three fields when the content is needed. Delete unused triggers with `trigger_delete`. Notifications do not appear as chat messages or match other watches. Set `wakeUp: false` to save the notification without requesting a turn.
 
+Use `agent_context_get_stream_file` with the source `channel`, source `streamId`, and the exact `tempFileName` (including folders) to copy one temporary file from another stream of the same agent. The tool returns a new `tempFileName` in the calling stream and never falls back to global storage.
+
 ## Current date and time
 
 Each model request ends with a fresh `<current_datetime>` timestamp in the agent's configured `timeZone`, including the UTC offset. The agent uses it as the reference for relative dates and times without a separate tool call.

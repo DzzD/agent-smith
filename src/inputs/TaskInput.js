@@ -41,12 +41,14 @@ export class TaskInput extends AgentInput
     try
     {
       const attachments = files.length ? await this.#copyInputFiles(files, parent, streamId) : [];
+      const pendingTriggerEvents = [];
       const event = await this.pushEvent({
         type: 'input_message', streamId, messageId: streamId, senderId: 'task', senderName: 'Delegating agent', dataType: 'json',
         data: { instructions, ...(context ? { context } : {}) },
         ...(attachments.length ? { attachments } : {}),
-      });
+      }, { pendingTriggerEvents });
       if (event.type !== 'input_message' || event.data?.omitted) throw new Error('The delegated instructions could not be persisted.');
+      await this._observeTriggerEvent(event);
       this.agent.onInput({ agentInput: this, streamId });
       return await completion.promise;
     }

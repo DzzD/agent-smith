@@ -3,7 +3,10 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
+import { randomUUID } from 'node:crypto';
+import { Agent } from './Agent.js';
 import { AgentSkill } from './AgentSkill.js';
+import { AgentUtils } from './AgentUtils.js';
 import { OpenAIEmbedding } from './net/client/openai/OpenAIEmbedding.js';
 
 export class AgentContextSkill extends AgentSkill
@@ -46,6 +49,22 @@ export class AgentContextSkill extends AgentSkill
             eventId: { type: 'string', format: 'uuid' },
           },
           required: ['channel', 'streamId', 'eventId'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'agent_context_get_stream_file',
+        description: 'Copies a temporary file by its full name from another stream of this agent into the current stream. Returns its local name.',
+        strict: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            channel: { type: 'string', description: 'Channel of the source stream.' },
+            streamId: { type: 'string', description: 'Source stream containing the file.' },
+            tempFileName: { type: 'string', minLength: 1, description: 'Exact temporary file name in the source stream, including any folders.' },
+          },
+          required: ['channel', 'streamId', 'tempFileName'],
           additionalProperties: false,
         },
       },
@@ -94,6 +113,30 @@ export class AgentContextSkill extends AgentSkill
   {
     const [event] = await this.agent.eventManager.getEvents(channel, streamId, { activeOnly: false, eventId });
     return { event: event ?? null };
+  }
+
+  async agent_context_get_stream_file({ channel, streamId, tempFileName: sourceFileName }, context)
+  {
+    const destination = context?.streamId;
+    if (!channel || !streamId || !context?.agentInput?.source || !destination
+      || destination === Agent.GLOBAL_STREAM_ID || streamId === Agent.GLOBAL_STREAM_ID)
+    {
+      throw new Error('Importing a stream file requires a source and destination in stream-local storage.');
+    }
+
+    const manager = this.agent.skills.get('TempFileManagerSkill');
+    if (!manager)
+    {
+      throw new Error('TempFileManagerSkill is required to import a stream file.');
+    }
+
+    const file = await manager._getFile(sourceFileName, streamId, false, { agentInput: { source: channel } });
+    const fileName = sourceFileName.split('/').at(-1);
+    const tempFileName = `imports/${randomUUID()}/${AgentUtils.sanitizeFileName(fileName)}`;
+    await manager.createFile({
+      streamId: destination, tempFileName, mimeType: file.mimeType, description: file.description, data: file.data,
+    }, context);
+    return { tempFileName, mimeType: file.mimeType, size: file.data.length };
   }
 
   async agent_context_search_stream_events({ query, mode, source, streamId, limit })

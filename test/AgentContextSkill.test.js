@@ -41,6 +41,36 @@ test('looks up exactly one event from a trigger reference, including inactive hi
   assert.deepEqual(await skill.execute(toolName, reference), { event: null });
 });
 
+test('copies a file by its full name into the calling stream with no global fallback or event lookup', async (t) =>
+{
+  const agent = new Agent();
+  const toolName = 'agent_context_get_stream_file';
+  const skill = agent.findSkillByToolName(toolName);
+  const args = { channel: 'matrix', streamId: 'same-id', tempFileName: 'reports/final/report.pdf' };
+  const context = { agentInput: { source: 'webchat' }, streamId: 'same-id' };
+  agent.eventManager = {};
+  const data = Buffer.from([0, 128, 255]);
+  const mimeType = 'application/pdf';
+  const getFile = t.mock.fn(async () => ({ data, mimeType }));
+  const createFile = t.mock.fn(async () => {});
+  agent.skills.set('TempFileManagerSkill', { _getFile: getFile, createFile });
+
+  const result = await skill.execute(toolName, args, context);
+  assert.deepEqual(getFile.mock.calls[0].arguments, [args.tempFileName, 'same-id', false, { agentInput: { source: 'matrix' } }]);
+  assert.match(result.tempFileName, /^imports\/[a-f0-9-]+\/report\.pdf$/);
+  assert.deepEqual(result, { tempFileName: result.tempFileName, mimeType, size: 3 });
+  assert.deepEqual(createFile.mock.calls[0].arguments, [{
+    streamId: 'same-id', tempFileName: result.tempFileName, mimeType, description: undefined, data,
+  }, context]);
+
+  await assert.rejects(skill.execute(toolName, args, { ...context, streamId: Agent.GLOBAL_STREAM_ID }), /stream-local storage/);
+  await assert.rejects(skill.execute(toolName, { ...args, streamId: Agent.GLOBAL_STREAM_ID }, context), /stream-local storage/);
+  assert.equal(getFile.mock.calls.length, 1);
+  getFile.mock.mockImplementation(async () => { throw new Error('File not found'); });
+  await assert.rejects(skill.execute(toolName, args, context), /File not found/);
+  assert.equal(createFile.mock.calls.length, 1);
+});
+
 test('search scopes results to the agent and optionally filters the source and stream', async (t) =>
 {
   const agent = new Agent({ agentUid: 'test-agent', embeddingUrl: 'https://example.invalid', embeddingKey: 'test', embeddingModel: 'test' });

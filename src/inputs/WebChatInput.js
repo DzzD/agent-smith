@@ -190,6 +190,7 @@ export class WebChatInput extends AgentInput
       ? message.parentMessageId.trim()
       : null;
 
+    const pendingTriggerEvents = [];
     await this.pushEvent({
       type: 'input_message',
       streamId: message.streamId,
@@ -201,7 +202,7 @@ export class WebChatInput extends AgentInput
       timestamp: message.timestamp,
       dataType: 'text',
       data: message.message,
-    });
+    }, { pendingTriggerEvents });
 
     for (const attachment of attachments)
     {
@@ -228,7 +229,12 @@ export class WebChatInput extends AgentInput
           parentMessageId,
           timestamp: message.timestamp,
         },
-      });
+      }, { pendingTriggerEvents });
+    }
+
+    for (const event of pendingTriggerEvents)
+    {
+      await this._observeTriggerEvent(event);
     }
 
     this.agent.onInput({

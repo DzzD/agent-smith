@@ -67,12 +67,14 @@ export class CalendarInput extends AgentInput
       if (!await entry.save()) continue;
       try
       {
-        await this.pushEvent({
+        const pendingTriggerEvents = [];
+        const event = await this.pushEvent({
           type: 'input_message', streamId: entry.id, senderId: 'calendar', senderName: 'Calendar',
           messageId: `${entry.id}:${entry.nextAt.toISOString()}`, dataType: 'text', data: entry.instructions,
           metadata: { scheduledAt: entry.nextAt.toISOString(), replyTo: entry.replyTo },
-        });
+        }, { pendingTriggerEvents });
         this.#active.set(entry.id, entry);
+        if (event) await this._observeTriggerEvent(event);
         this.agent.onInput({ agentInput: this, streamId: entry.id });
       }
       catch (error)

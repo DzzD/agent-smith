@@ -67,7 +67,7 @@ export class AgentInput
     console.log(`End task for stream ID ${streamId}`);
   }
 
-  async pushEvent(event, options)
+  async pushEvent(event, { pendingTriggerEvents, ...options } = {})
   {
     if (!event?.streamId)
     {
@@ -87,6 +87,20 @@ export class AgentInput
       await tempFileManager.attachFilesToEvent(pushedEvent, { agentInput: this });
     }
 
+    if (pendingTriggerEvents)
+    {
+      pendingTriggerEvents.push(pushedEvent);
+    }
+    else
+    {
+      await this._observeTriggerEvent(pushedEvent);
+    }
+
+    return pushedEvent;
+  }
+
+  async _observeTriggerEvent(pushedEvent)
+  {
     if (pushedEvent.streamUuid && pushedEvent.type.startsWith('input_'))
     {
       const { streamUuid, ...snapshot } = pushedEvent;
@@ -99,8 +113,6 @@ export class AgentInput
         console.error(`[TriggerManager] Could not match triggers for event ${pushedEvent.uuid}:`, error);
       }
     }
-
-    return pushedEvent;
   }
 
   async injectTriggerEvent({ id, description, sourceStreamId, sourceStreamUuid, wakeUp }, event)

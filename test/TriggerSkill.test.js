@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentInput } from '../src/AgentInput.js';
+import { WebChatInput } from '../src/inputs/WebChatInput.js';
 import { DbManager } from '../src/app/db/DbManager.js';
 import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
 import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
@@ -29,6 +30,46 @@ class TriggerTestAgent extends Agent
     this.wakes.push(input);
   }
 }
+
+test('observes WebChat events only after all attachments are linked and never observes an incomplete message', async (t) =>
+{
+  const agent = new TriggerTestAgent('webchat-trigger-test');
+  const input = new WebChatInput({ webChatClient: { userId: 'agent' } });
+  agent.registerInput(input);
+  const linked = [];
+  const observed = [];
+  let failLink = false;
+  agent.eventManager = { push: async event => ({ ...event, uuid: randomUUID(), streamUuid: 'watched' }) };
+  agent.skills.set('TempFileManagerSkill', {
+    temp_file_remove: async () => {},
+    temp_file_create: async () => {},
+    appendBuffer: async () => {},
+    attachFilesToEvent: async ({ type }) =>
+    {
+      if (failLink && type === 'input_image') throw new Error('attachment link failed');
+      linked.push(type);
+    },
+  });
+  t.mock.method(agent.triggerManager, 'observe', async ({ type }) =>
+  {
+    observed.push({ type, linked: [...linked] });
+  });
+  const message = {
+    streamId: 'room', messageId: 'message', userId: 'human', message: 'see attached',
+    files: [
+      { fileName: 'report.pdf', mimeType: 'application/pdf', dataBase64: 'AA==' },
+      { fileName: 'image.png', mimeType: 'image/png', dataBase64: 'AA==' },
+    ],
+  };
+  const types = ['input_message', 'input_file', 'input_image'];
+  await input.handleMessage(message);
+  assert.deepEqual(observed, types.map(type => ({ type, linked: types })));
+
+  failLink = true;
+  await assert.rejects(input.handleMessage({ ...message, messageId: 'incomplete' }), /attachment link failed/);
+  assert.equal(observed.length, types.length);
+  assert.equal(agent.wakes.length, 1);
+});
 
 test('persists private, scoped trigger notifications and reconstructs the same model context', async (t) =>
 {
