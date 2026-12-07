@@ -214,10 +214,12 @@ export class OpenAIClient
   async postJson(endpointPath, body, { headers = {}, errorContext = 'OpenAI JSON request failed', signal = undefined } = {})
   {
     const endpointUrl = this._buildEndpointUrl(endpointPath);
+    const wireBody = JSON.stringify(body ?? {});
+    await Promise.resolve();
     const response = await fetch(endpointUrl, {
       method: 'POST',
       headers: this._buildHeaders({ contentType: 'application/json', headers }),
-      body: JSON.stringify(body ?? {}),
+      body: wireBody,
       signal,
     });
 

@@ -24,24 +24,6 @@ Additional services can be registered on the same server. The planned `/statisti
 
 Call `browser_extension_inspect_dom` with `{}` to read the start of the shared page, or pass a CSS `selector` to narrow the scope. Omit `selector` rather than passing `"None"`. The excerpt and its metadata share the agent's reading budget. `characterCount` and `lineCount` describe the returned excerpt; `totalLength` is the full text length of the inspected page or section. Pass `nextStart` as `start` with the same selector and omit `end` to continue. When `metadataTruncated` is true, use a narrower selector to retrieve more relevant metadata. The browser extension separately caps the serialized action response at 64 KiB of UTF-8.
 
-## Injecting instructions into another stream
-
-Use `inject_stream_instruction` to add private instructions to another existing stream of the same agent so it can act from that stream's context. Include relevant facts, any action to take now, and what to do when future messages arrive. Streams do not share conversation history. For example:
-
-```json
-{"channel":"webchat","streamId":"release-review","message":"Ask the reviewers for the release date. When they confirm it, use inject_stream_instruction to add the date to the source stream and ask yourself to update the rollout plan there."}
-```
-
-The instruction is persisted in the target stream and rendered in its context as an instruction from yourself, not an incoming user message. The source channel and stream ID are inferred from the current execution context:
-
-```xml
-<self_instruction from="yourself" sourceChannel="matrix" sourceStreamId="release-planning">
-<![CDATA[Ask the reviewers for the release date. When they confirm it, add the date to the source stream.]]>
-</self_instruction>
-```
-
-The instruction wakes an idle stream or enters the next context refresh of a running stream through the ordinary input scheduler. It is not sent or displayed as a chat message on the external channel.
-
 ## Event triggers
 
 Run `npm run db:update` before starting this version (schema 20). `trigger_create` watches future persisted `input_*` events on an existing stream of the same agent. The current conversation becomes the destination automatically; calendar and delegated task streams cannot be destinations. For example, to watch replies from Paul in a Matrix room:
@@ -52,9 +34,9 @@ Run `npm run db:update` before starting this version (schema 20). `trigger_creat
 
 Filters are combined with AND. `senderId`, `messageId` and `parentMessageId` match exactly; `textContains` matches a case-insensitive substring of a text payload; `data` matches fields in a structured payload, such as `{"reactionKey":"👍"}`. `expiresAt` optionally stops future matches at a timestamp with time zone. `trigger_list` shows this agent’s triggers, and `trigger_delete` takes their `id`.
 
-Use triggers for explicit monitoring of external input events, not to send messages between the agent's own streams. Internal messages do not match triggers. Delete a trigger when monitoring is no longer needed.
+To follow up asynchronously from stream A, create a narrowly filtered trigger in A for the expected incoming event in stream B. Then send the request to B with the existing channel messaging tool and finish the current turn normally. Do not poll or wait in that turn.
 
-Notifications are persisted as private `<triggerEvent>` entries in the destination’s model context, not displayed as chat messages. Each includes a complete copy of the event **as persisted**: content already omitted by the original event’s size limit is not restored, and attachment references do not transfer the files. The agent normally wakes through the destination input; set `wakeUp: false` to save the notification without requesting a turn. Internal notifications do not trigger other watches.
+Triggers survive restarts. A match wakes the originating stream with a private `<trigger_event>` carrying `triggerId`, `channel`, `streamId`, and `eventId`, not the matched event content. Use `agent_context_get_stream_event` with the last three fields when the content is needed. Delete unused triggers with `trigger_delete`. Notifications do not appear as chat messages or match other watches. Set `wakeUp: false` to save the notification without requesting a turn.
 
 ## Current date and time
 

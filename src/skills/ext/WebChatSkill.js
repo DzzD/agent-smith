@@ -215,10 +215,32 @@ export class WebChatSkill extends AgentSkill
     - Use format "miniframe" to render the message inside a sandboxed iframe.
     - For format "miniframe", keep file://path/file.ext references unchanged in HTML.
     - Referenced TempFileManager files are auto-attached from these file:// references.
-    - Use format "text" only for plain text.
-    - Never use Markdown.
+    - Use format "text" only for plain, unformatted messages.
+    - Use format "html" whenever any formatting is needed.
+    - Never use Markdown, regardless of the selected format.
     - HTML formatting is supported.
-    - Use simple readable HTML.
+    - Always format Webchat messages using clean, well-structured HTML. Ensure that messages are visually appealing, readable, and easy to scan.
+    - Use the following example as a visual formatting reference, not as a rigid template. Adapt the structure and formatting to the content and length of each message. Keep short messages simple.
+    - Never use Markdown.
+    - Example of a well-formatted HTML message:
+
+      <h2 style="color:#d4893b">🔬 Titre principal</h2>
+      <p>Paragraphe d'introduction avec du <b>texte en gras</b>.</p>
+      <h4 style="color:#5b9bd5">🎯 Sous-titre</h4>
+      <ul>
+        <li>Élément avec <b>gras</b> si besoin</li>
+        <li>Autre élément</li>
+      </ul>
+      <h4 style="color:#5b9bd5">💡 Sous-titre</h4>
+      <ol>
+        <li>Premier élément</li>
+        <li>Deuxième élément</li>
+      </ol>
+      <h4 style="color:#5b9bd5">⭐ Verdict</h4>
+      <p>Texte de conclusion avec retour à la ligne.<br>
+      Deuxième ligne.<br>
+      Troisième ligne.</p>
+
     - WebChat supports standard AppCore components inside format "html": alerts, mentions, YouTube, PeerTube and TikTok videos, image URLs and generic web URLs. Each host must have a unique data-appcore-id instance ID; never reuse the same complete ID for multiple components in one message.
     - To display an alert block, use a component host with data-appcore-id="js.alert-component::alert-<unique-id>", data-template="tpl.alert-component" and an optional data-title attribute. Put the alert HTML inside a child with data-zone="content".
     - Alert example: <aside data-appcore-id="js.alert-component::alert-a1" data-template="tpl.alert-component" data-title="Attention"><div data-zone="content">This operation cannot be undone.</div></aside>
@@ -252,9 +274,10 @@ export class WebChatSkill extends AgentSkill
         <div style="font-size:42px;font-weight:700;letter-spacing:0.02em;">Hello world</div>
       </body>
       </html>
-    - Prefer p, ul, ol, li, b, strong, i, em, code, pre, blockquote, a, img, h1, h2 and h3.
+    - Prefer br, p, ul, ol, li, b, strong, i, em, code, pre, blockquote, a, img, h1, h2 and h3.
     - For img, you can use src="file://..." to reference a temp file in the current stream, use fullpath + name.
     - Before sending, each img src starting with file:// is converted to a base64 data URI. ex: <img src="file://images/logo.asp">
+    - Prefer embedding images directly in HTML messages using <img src="file://images/logo.asp">, as this allows better control over image layout, and formatting within the message.
     - Optional files can be attached using files: [{ tempFileName, fileName }].
     - Use attachments for binary or downloadable content.
     - Do not use script, iframe, style, forms or inline event handlers.

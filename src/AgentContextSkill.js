@@ -35,6 +35,22 @@ export class AgentContextSkill extends AgentSkill
       },
       {
         type: 'function',
+        name: 'agent_context_get_stream_event',
+        description: 'Reads one persisted event by ID. Use the channel, streamId, and eventId from a trigger notification when needed.',
+        strict: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            channel: { type: 'string' },
+            streamId: { type: 'string' },
+            eventId: { type: 'string', format: 'uuid' },
+          },
+          required: ['channel', 'streamId', 'eventId'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'agent_context_search_stream_events',
         description: 'Searches this agent’s persisted events across streams, independent of the current stream.',
         strict: true,
@@ -72,6 +88,12 @@ export class AgentContextSkill extends AgentSkill
   {
     const events = await this.agent.eventManager.getEvents(source, streamId, { activeOnly: false, limit: this.#getLimit(limit) });
     return { events };
+  }
+
+  async agent_context_get_stream_event({ channel, streamId, eventId })
+  {
+    const [event] = await this.agent.eventManager.getEvents(channel, streamId, { activeOnly: false, eventId });
+    return { event: event ?? null };
   }
 
   async agent_context_search_stream_events({ query, mode, source, streamId, limit })

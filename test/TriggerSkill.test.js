@@ -116,39 +116,43 @@ test('persists private, scoped trigger notifications and reconstructs the same m
     assert.deepEqual(owner.wakes, [sourceContext]);
     assert.deepEqual(other.wakes, []);
 
-    const toolName = 'inject_stream_instruction';
-    const control = owner.findSkillByToolName(toolName);
-    const privateText = 'When relevant, notify the source stream. ]]> Keep this private.';
-    const inject = (channel, targetId, message, context) => control.execute(toolName, { channel, streamId: targetId, message }, context);
-    const watchedContext = { agentInput: watched, streamId: watchedStreamId };
-    await assert.rejects(inject('matrix', 'other-only', privateText, sourceContext), /does not exist on this agent/);
-    await assert.rejects(inject('browser_extension', streamId, 'x'.repeat(800), watchedContext), /event size limit/);
-    const incoming = await inject('browser_extension', streamId, privateText, watchedContext);
-    await inject('matrix', watchedStreamId, 'approuvé', sourceContext);
-    assert.deepEqual(owner.wakes, [sourceContext, sourceContext, watchedContext]);
-
     const restarted = new TriggerTestAgent('owner');
     restarted.eventManager = restarted.createEventManager();
     await restarted.eventManager.load();
     const history = await restarted.eventManager.getEvents('browser_extension', streamId);
     const notifications = history.filter(event => event.type === 'trigger_event');
     assert.deepEqual(notifications.map(event => event.data.triggerId), [trigger.id, quiet.id]);
-    assert.deepEqual(history.filter(event => event.type === 'internal_message').map(event => event.uuid), [incoming.eventId]);
-    const context = await restarted.eventManager.buildStreamEventsPrompt('browser_extension', streamId);
-    assert.match(context.at(-1).content, /<self_instruction from="yourself" sourceChannel="matrix" sourceStreamId="replies">/);
-    assert.ok(context.at(-1).content.endsWith('</self_instruction>'));
-    assert.match(context.at(-1).content, /When relevant, notify the source stream\. \]\]\]\]><!\[CDATA\[> Keep this private\./);
-    assert.deepEqual(notifications[0].data.event, JSON.parse(JSON.stringify(matched)));
-    assert.equal(notifications[1].data.event.uuid, reaction.uuid);
+    assert.deepEqual(notifications[0].data, {
+      triggerId: trigger.id, description: args.description, channel: 'matrix', streamId: watchedStreamId, eventId: matched.uuid,
+    });
+    assert.equal(notifications[1].data.eventId, reaction.uuid);
     assert.deepEqual(restarted.eventManager.buildEventsPrompt(notifications), roundTrips);
     assert.match(roundTrips[0].content, /<description>Paul &lt;équipe&gt;<\/description>/);
     assert.match(roundTrips[0].content, new RegExp(`eventId="${matched.uuid}"`));
+    assert.match(roundTrips[0].content, /<trigger_event .*channel="matrix" streamId="replies"/);
+    assert.match(roundTrips[0].content, /Delete this trigger using trigger_delete if you no longer need it/);
+    assert.doesNotMatch(roundTrips[0].content, /approuvé|notes\.txt/);
+    const lookup = { channel: 'matrix', streamId: watchedStreamId, eventId: matched.uuid };
+    const lookupTool = 'agent_context_get_stream_event';
+    const contextSkill = restarted.findSkillByToolName(lookupTool);
+    assert.equal((await contextSkill.execute(lookupTool, lookup)).event.data, message.data);
+    assert.deepEqual(await contextSkill.execute(lookupTool, { ...lookup, streamId: 'other-only' }), { event: null });
+    assert.deepEqual(await other.findSkillByToolName(lookupTool).execute(lookupTool, lookup), { event: null });
     const sourceStream = await owner.eventManager.resolveStream('browser_extension', streamId, { create: false });
     assert.deepEqual((await AgentEvent.browserExtensionHistory(sourceStream.uuid, null)).messages.map(e => e.message), ['Please watch replies']);
 
     const restartedSkill = restarted.skills.get('TriggerSkill');
     assert.equal((await restartedSkill.execute('trigger_list')).triggers.length, 3);
+    const outgoing = await restarted.buildEndContextPrompt('browser_extension', streamId);
+    const incoming = await restarted.buildEndContextPrompt('matrix', watchedStreamId);
+    assert.match(outgoing, new RegExp(`<trigger id="${trigger.id}" channel="matrix" streamId="replies">`));
+    assert.match(incoming, new RegExp(`<trigger id="${trigger.id}" channel="browser_extension" streamId="${streamId}">`));
+    assert.ok(!outgoing.includes(expired.id));
+    assert.ok(incoming.includes(quiet.id));
+    assert.doesNotMatch(await other.buildEndContextPrompt('matrix', watchedStreamId), /<stream_triggers>/);
     assert.deepEqual(await restartedSkill.execute('trigger_delete', { id: trigger.id }), { id: trigger.id, deleted: true });
+    assert.ok(!(await restarted.buildEndContextPrompt('matrix', watchedStreamId)).includes(trigger.id));
+    assert.deepEqual(restarted.wakes, []);
     await watched.pushEvent(message);
     assert.equal((await owner.eventManager.getEvents('browser_extension', streamId)).length, history.length);
     await sourceStream.delete();
@@ -162,7 +166,7 @@ test('persists private, scoped trigger notifications and reconstructs the same m
   }
 });
 
-test('trigger notifications queued during a turn do not execute concurrently on that stream', { timeout: 3000 }, async () =>
+test('trigger notifications stay private and queue behind a running turn without retriggering', { timeout: 3000 }, async (t) =>
 {
   const agent = new Agent();
   const input = new TriggerTestInput({ source: 'matrix' });
@@ -173,6 +177,7 @@ test('trigger notifications queued during a turn do not execute concurrently on 
   const streamId = 'source';
   let runs = 0;
   agent.eventManager = { push: async event => { events.push(event); return event; } };
+  t.mock.method(agent.triggerManager, 'observe', () => assert.fail('Notifications must not be observed as input events.'));
   agent.runTask = async ({ agentInput, streamId: runningStream }) =>
   {
     assert.equal(agentInput, input);
@@ -183,9 +188,16 @@ test('trigger notifications queued during a turn do not execute concurrently on 
   agent.onInput({ agentInput: input, streamId });
   try
   {
-    await input.injectTriggerEvent({ id: randomUUID(), description: 'Watch', sourceStreamId: streamId, sourceStreamUuid: randomUUID(), wakeUp: true },
-      { uuid: randomUUID(), source: 'webchat', streamId: 'watched', type: 'input_message', data: 'reply' });
+    const eventId = randomUUID();
+    const triggerId = randomUUID();
+    await input.injectTriggerEvent({ id: triggerId, description: 'Watch', sourceStreamId: streamId, sourceStreamUuid: randomUUID(), wakeUp: true },
+      { uuid: eventId, source: 'webchat', streamId: 'watched', type: 'input_message', data: 'private payload' });
     assert.equal(runs, 1);
+    assert.deepEqual(events[0].data, { triggerId, description: 'Watch', channel: 'webchat', streamId: 'watched', eventId });
+    const [notification] = agent.createEventManager().buildEventsPrompt(events);
+    assert.match(notification.content, /<trigger_event .*channel="webchat" streamId="watched"/);
+    assert.match(notification.content, /Delete this trigger using trigger_delete if you no longer need it/);
+    assert.doesNotMatch(notification.content, /private payload/);
   }
   finally
   {

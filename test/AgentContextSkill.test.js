@@ -25,6 +25,22 @@ test('reads the requested persisted stream rather than the triggering stream', a
   assert.equal(agent.findSkillByToolName('search_stream_events'), null);
 });
 
+test('looks up exactly one event from a trigger reference, including inactive history', async (t) =>
+{
+  const agent = new Agent();
+  const toolName = 'agent_context_get_stream_event';
+  const skill = agent.findSkillByToolName(toolName);
+  const reference = { channel: 'webchat', streamId: 'watched', eventId: '051600ee-40a5-4576-afc0-062d9690e66c' };
+  const event = { uuid: reference.eventId, type: 'input_message', data: 'Reply' };
+  const getEvents = t.mock.fn(async () => [event]);
+  agent.eventManager = { getEvents };
+
+  assert.deepEqual(await skill.execute(toolName, reference), { event });
+  assert.deepEqual(getEvents.mock.calls[0].arguments, ['webchat', 'watched', { activeOnly: false, eventId: reference.eventId }]);
+  getEvents.mock.mockImplementation(async () => []);
+  assert.deepEqual(await skill.execute(toolName, reference), { event: null });
+});
+
 test('search scopes results to the agent and optionally filters the source and stream', async (t) =>
 {
   const agent = new Agent({ agentUid: 'test-agent', embeddingUrl: 'https://example.invalid', embeddingKey: 'test', embeddingModel: 'test' });

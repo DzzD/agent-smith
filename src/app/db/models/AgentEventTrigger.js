@@ -28,6 +28,13 @@ export class AgentEventTrigger extends CoreAgentEventTrigger
       [agentUuid, streamUuid, eventType, now]);
   }
 
+  static async listActiveForStream(agentUuid, streamUuid, now)
+  {
+    return await this.#search(
+      'agent_uuid = $1 AND (source_stream_uuid = $2 OR watched_stream_uuid = $2) AND (expires_at IS NULL OR expires_at > $3)',
+      [agentUuid, streamUuid, now]);
+  }
+
   static async deleteOwned(agentUuid, id)
   {
     const trigger = new AgentEventTrigger();

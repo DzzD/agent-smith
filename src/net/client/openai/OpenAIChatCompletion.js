@@ -581,10 +581,12 @@ if ('max_completion_tokens' in options)
   {
     const endpointUrl = this._buildEndpointUrl('chat/completions');
     const requestStartedAt = performance.now();
+    const wireBody = JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } });
+    await Promise.resolve();
     const response = await fetch(endpointUrl, {
       method: 'POST',
       headers: this._buildHeaders({ contentType: 'application/json', headers: { Accept: 'text/event-stream' } }),
-      body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
+      body: wireBody,
       signal,
     });
 

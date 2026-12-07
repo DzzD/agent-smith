@@ -16,8 +16,6 @@ import { DbQueryAgentStream } from './app/db/queries/DbQueryAgentStream.js';
 export class AgentEventManager
 {
   static TRIGGER_EVENT_TYPE = 'trigger_event';
-  // Kept separate from external input events so it is neither displayed nor watched by triggers.
-  static INTERNAL_MESSAGE_TYPE = 'internal_message';
 
   constructor(agent)
   {
@@ -209,7 +207,7 @@ export class AgentEventManager
     return await this.getEvents(channelUid, streamId, { activeOnly: true, limit });
   }
 
-  async getEvents(channelUid, streamId, { activeOnly = true, limit = null } = {})
+  async getEvents(channelUid, streamId, { activeOnly = true, limit = null, eventId = null } = {})
   {
     const stream = await this.resolveStream(channelUid, streamId, { create: false });
 
@@ -219,12 +217,18 @@ export class AgentEventManager
     }
 
     const query = new DbQueryAgentEvents();
-    const where = activeOnly ? '"stream_uuid" = $1 AND "active" = TRUE' : '"stream_uuid" = $1';
+    let where = activeOnly ? '"stream_uuid" = $1 AND "active" = TRUE' : '"stream_uuid" = $1';
+    const params = [stream.uuid];
+    if (eventId !== null)
+    {
+      where += ' AND "uuid" = $2';
+      params.push(eventId);
+    }
     const events = [];
 
     try
     {
-      await query.search(where, [stream.uuid], { order: limit == null ? '"sequence" ASC' : '"sequence" DESC', limit });
+      await query.search(where, params, { order: limit == null ? '"sequence" ASC' : '"sequence" DESC', limit });
 
       while (await query.next())
       {
@@ -466,30 +470,17 @@ export class AgentEventManager
 
       if (type === AgentEventManager.TRIGGER_EVENT_TYPE)
       {
-        const { triggerId, description, event: watchedEvent } = event.data;
+        const { triggerId, description, event: watchedEvent, channel = watchedEvent?.source,
+          streamId = watchedEvent?.streamId, eventId = watchedEvent?.uuid } = event.data;
+        const attributes = { triggerId, channel, streamId, eventId };
         messages.push({
           role: 'user',
           content: [
-            `<triggerEvent triggerId="${AgentUtils.escapeXmlAttribute(triggerId)}" eventId="${AgentUtils.escapeXmlAttribute(watchedEvent.uuid)}">`,
+            `<trigger_event ${Object.entries(attributes).map(([key, value]) => `${key}="${AgentUtils.escapeXmlAttribute(value)}"`).join(' ')}>`,
+            '  A new event has matched your trigger.',
             `  <description>${AgentUtils.escapeXmlText(description)}</description>`,
-            `  <event><![CDATA[${AgentUtils.escapeCdata(AgentUtils.stableStringify(watchedEvent))}]]></event>`,
-            '</triggerEvent>',
-          ].join('\n'),
-        });
-        continue;
-      }
-
-      if (type === AgentEventManager.INTERNAL_MESSAGE_TYPE)
-      {
-        if (event.data?.omitted) continue;
-        const sourceChannel = AgentUtils.escapeXmlAttribute(event.sourceChannel);
-        const sourceStreamId = AgentUtils.escapeXmlAttribute(event.sourceStreamId);
-        messages.push({
-          role: 'user',
-          content: [
-            `<self_instruction from="yourself" sourceChannel="${sourceChannel}" sourceStreamId="${sourceStreamId}">`,
-            `<![CDATA[${AgentUtils.escapeCdata(event.data)}]]>`,
-            '</self_instruction>',
+            '  Delete this trigger using trigger_delete if you no longer need it.',
+            '</trigger_event>',
           ].join('\n'),
         });
         continue;

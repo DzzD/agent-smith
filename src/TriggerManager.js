@@ -40,6 +40,23 @@ export class TriggerManager
   {
     const agentUuid = this.agent.eventManager.agentUuid;
     const triggers = await AgentEventTrigger.list(agentUuid);
+    return await this.#describeAll(agentUuid, triggers);
+  }
+
+  async listActiveForStream(channel, streamId)
+  {
+    const eventManager = this.agent.eventManager;
+    if (!eventManager?.agentUuid) return [];
+
+    const stream = await eventManager.resolveStream(channel, streamId, { create: false });
+    if (!stream) return [];
+
+    const triggers = await AgentEventTrigger.listActiveForStream(eventManager.agentUuid, stream.uuid, new Date());
+    return await this.#describeAll(eventManager.agentUuid, triggers);
+  }
+
+  async #describeAll(agentUuid, triggers)
+  {
     const streamUuids = [...new Set(triggers.flatMap(trigger => [trigger.sourceStreamUuid, trigger.watchedStreamUuid]))];
     const streams = await DbQueryAgentStream.findByUuids(agentUuid, streamUuids);
     return triggers.flatMap(trigger =>

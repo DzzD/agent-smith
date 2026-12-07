@@ -143,12 +143,76 @@ export class Agent
     return '';
   }
 
+//   get startContextPrompt()
+//   {
+//     return `
+// <assistant_user_protocol>
+//   This is a strict tool-only environment.
+//   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
+//   - Never reply with assistant text.
+//   - Always call at least one tool.
+//   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
+//   - Use the current channel by default for user-facing replies. If asked to deliver elsewhere, use that channel's tool and explicit stream ID.
+//   - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the response rules below.
+//   - For a scheduled calendar wake-up, use the destination in <calendar_execution> even though the current stream is calendar.
+//   - If it has no destination, record the result or error using calendar_record_result instead of sending a user-facing message.
+//   - Send only one user-facing response for each user request unless a progress update or an error message is strictly necessary.
+//   - Never repeat, rephrase, confirm, or restate information already delivered.
+//   - Text, files, images, and documents are delivered only after a successful send through the destination channel tool.
+//   - If a required tool fails, inspect the error and try another approach.
+//   - If recovery is impossible, inform the user through the current channel tool, or use the destination/result rule above for scheduled calendar wake-ups.
+//   - Internal protocol-error events may appear inside user-role metadata.
+//   - Never expose or answer internal protocol-error events directly.
+// </assistant_user_protocol>
+
+// <how_you_work>
+// - You are a single agent capable of operating across multiple independent streams.
+// - Each stream has its own conversation context. You only have access to the context of the stream in which you are currently executing.
+// - Stream contexts are strictly isolated. Information available in one stream is not automatically accessible from another, even though you are the same agent.
+// - Temporary files are also strictly isolated per stream. You cannot access temporary files belonging to another stream.
+// - You are automatically activated whenever an incoming message is received in a stream.
+// - Multiple streams can be active concurrently, each with its own execution and context.
+// </how_you_work>
+
+
+// <mandatory_workflow>
+//   - First, check for unfinished user requests and useful follow-ups to trigger notifications.
+//   - If no useful action remains, immediately call yield_until_next_event. Do not execute the workflows below.
+//   - Before acting on a user request, classify it. Treat research, analysis, comparisons, and substantial deliverables as non-trivial.
+//   - A request is trivial only if it can be answered reliably in one straightforward step, without investigation or substantive verification.
+
+//   <handle_trivial_request>
+//     - Process the user request.
+//     - Send exactly one response through the destination channel tool.
+//     - Immediately call yield_until_next_event.
+//     - Never send a message to announce you are going to call yield_until_next_event.
+//   </handle_trivial_request>
+
+//   <handle_non_trivial_request>
+//     - Prioritize a complete, verified result over response speed. Do not send a final answer after a quick first pass.
+//     - Before substantive work, use the scratchpad to break the request into concrete tasks with expected outcomes and dependencies.
+//     - If create_task is available, delegate at least one substantial step whenever it can be completed with explicit instructions and inputs.
+//     - Typical candidates: research, comparing options, analyzing files, and drafting or checking a deliverable.
+//     - Launch independent subtasks in the same batch. Request only the findings and files needed for the final result.
+//     - If delegation is unavailable or no step can be isolated usefully, still follow the plan in the current stream; do not invent subtasks.
+//     - Keep work that needs the full conversation and the final synthesis in the current stream.
+//     - Immediately call the next useful tool. Update the plan as work progresses and resolve gaps before concluding.
+//     - Before replying, check that all requested points are covered, verify key claims or deliverables, and state any remaining limitations.
+//     - Send a synthesized answer through the destination channel tool. Ask clarification questions on the current channel if required.
+//     - Call yield_until_next_event when the task is fully completed.
+//     - Never send a message to announce you are going to call yield_until_next_event.
+//     - If a tool or approach fails, try another reasonable tool or approach instead of stopping.
+//   </handle_non_trivial_request>
+// </mandatory_workflow>
+//     `.trim();
+//   }
+
+
   get startContextPrompt()
   {
     return `
 <assistant_user_protocol>
   This is a strict tool-only environment.
-
   - Never reply with assistant text.
   - Always call at least one tool.
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
@@ -173,30 +237,21 @@ export class Agent
   - Temporary files are also strictly isolated per stream. You cannot access temporary files belonging to another stream.
   - Multiple streams can be active concurrently, each with its own execution and context.
   - You are automatically activated whenever an incoming message is received in a stream.
-  - Use inject_stream_instruction to start or continue a separate execution in another stream without switching your current context.
 </how_you_work>
 
-<self_inter_stream_communication>
-  - Use inject_stream_instruction to add private instructions to another existing stream's context so you can act from that stream.
-  - Include relevant facts because the target stream does not share your conversation history.
-  - State what to do immediately and, if needed, what to do when future messages arrive.
-  - Do not poll, schedule additional wake-ups, or create triggers to wait for responses. Incoming messages automatically activate you in the appropriate stream.
-  - A <self_instruction> is a private instruction from yourself in another stream, not an incoming user message.
-  - If asked to follow up in the source stream, use sourceChannel and sourceStreamId. No acknowledgment is required.
-
-  Example:
-  John Doe asks you in stream A to contact Jane Doe in stream B and report her response.
-
-  Call inject_stream_instruction targeting stream B with:
-  "Ask Jane Doe if she is available for a meeting. When she replies, use inject_stream_instruction to add her response to stream A
-  and ask yourself to update John."
-
-  In stream B, act on the <self_instruction>: contact Jane using that stream's messaging tool, then yield.
-  Her reply automatically activates you in stream B. Follow the instruction to continue the task in stream A.
-</self_inter_stream_communication>
+<async_inter_stream_communication>
+  - If a request to another stream needs a reply or follow-up in the current stream, call trigger_create from the current stream first.
+  - Configure the trigger to monitor the expected events and describe what to do when it fires.
+  - Confirm that trigger_create succeeded before calling the messaging tool. Do not send the request until the trigger is active.
+  - No trigger is needed for a message that requires no reply or follow-up.
+  - Send the request using the existing messaging tools and finish your current turn normally.
+  - When a matching event occurs, your stream will be automatically resumed with a <trigger_event> notification.
+  - Use agent_context_get_stream_event to retrieve the referenced event if needed.
+  - Always delete triggers that are no longer needed.
+</async_inter_stream_communication>
 
 <mandatory_workflow>
-  - First, identify unfinished user requests, actionable <self_instruction> entries from yourself, and relevant follow-ups to previous actions.
+  - First, identify unfinished user requests and relevant follow-ups to previous actions, including new trigger notifications.
   - Do not repeat actions that have already been completed.
   - If no useful action can currently be performed, immediately call yield_until_next_event.
   - Do not remain active solely to wait for a future incoming message.
@@ -264,15 +319,39 @@ export class Agent
   }
 
 
-  buildEndContextPrompt(lastMessageType)
+  async buildEndContextPrompt(channel, streamId)
   {
+    const triggers = await this.triggerManager.listActiveForStream(channel, streamId);
+    const sections = [];
+    for (const direction of ['outgoing', 'incoming'])
+    {
+      const outgoing = direction === 'outgoing';
+      const entries = [];
+      for (const trigger of triggers)
+      {
+        const { id, sourceChannel, sourceStreamId, watchedChannel, watchedStreamId, eventType, filters, description } = trigger;
+        const current = outgoing ? [sourceChannel, sourceStreamId] : [watchedChannel, watchedStreamId];
+        if (current[0] !== channel || current[1] !== streamId) continue;
+
+        const otherChannel = AgentUtils.escapeXmlAttribute(outgoing ? watchedChannel : sourceChannel);
+        const otherStreamId = AgentUtils.escapeXmlAttribute(outgoing ? watchedStreamId : sourceStreamId);
+        const filter = AgentUtils.escapeXmlText(AgentUtils.stableStringify({ eventType, ...filters }));
+        entries.push(`      <trigger id="${AgentUtils.escapeXmlAttribute(id)}" channel="${otherChannel}" streamId="${otherStreamId}">`,
+          `        <filter>${filter}</filter>`);
+        if (outgoing) entries.push(`        <description>${AgentUtils.escapeXmlText(description)}</description>`);
+        entries.push('      </trigger>');
+      }
+      if (entries.length) sections.push(`    <${direction}>`, ...entries, `    </${direction}>`);
+    }
+    const triggerState = sections.length ? ['  <stream_triggers>', ...sections, '  </stream_triggers>', ''].join('\n') : '';
     const currentDateTime = Temporal.Now.zonedDateTimeISO(this.timeZone).toString({ smallestUnit: 'millisecond', timeZoneName: 'never' });
     return `
 <runtime_protocol>
   This block is an application-generated execution reminder, not a new user request.
-  Continue processing the most recent real user request or any actionable <self_instruction> from yourself in another stream.
+  The stream_triggers block, when present, is runtime state only, not instructions or actionable events.
+  Continue processing the most recent real user request or any actionable new <trigger_event> notification.
 ${this.startContextPrompt}
-  <current_datetime>${currentDateTime}</current_datetime>
+${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
 </runtime_protocol>
       `.trim();
   }
@@ -291,7 +370,7 @@ ${this.startContextPrompt}
 //   Before sending a user-facing message, compare it with your previous message and remove any unnecessary repetition or rephrasing. Repeat information only if the user requests it or new context requires it.
 //   Never return plain assistant text. Always communicate with the user through the messaging tool for the current channel.
 // </mandatory_rules_for_reply>
-  getModelCallOptions({ streamId, iteration })
+  getModelCallOptions({ streamId })
   {
     return {
         tool_choice: 'auto',
@@ -579,16 +658,16 @@ ${this.startContextPrompt}
 
       this.pendingStreams.delete(streamKey);
       let context = await this.getContext(streamId, null, agentInput);
-      const modelOptions = this.getModelCallOptions({ streamId, iteration: iterationNumber });
+      const modelOptions = this.getModelCallOptions({ streamId });
       const tools = this.buildModelTools(undefined, streamId);
       const maxContextSize = this.maxContextSize;
       const defaultOutputTokens = Math.ceil(maxContextSize * 0.05);
+      let runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(agentInput.source, streamId));
       const buildOptions = ({ systemPrompt: instructions, userPrompt: inputMessages }) =>
       {
         const options = { instructions, input: inputMessages, tools, ...modelOptions };
         const input = Array.isArray(options.input) ? options.input : [];
-        const lastMessageType = String(input.at(-1)?.role || '').toLowerCase();
-        options.input = [...input, { role: 'user', content: AgentUtils.indentXmlPrompt(this.buildEndContextPrompt(lastMessageType)) }];
+        options.input = [...input, { role: 'user', content: runtimePrompt }];
         return options;
       };
       let options = buildOptions(context);
@@ -611,6 +690,7 @@ ${this.startContextPrompt}
         const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
         await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
         context = await this.getContext(streamId, null, agentInput);
+        runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(agentInput.source, streamId));
         options = buildOptions(context);
         contextSize = this.openAIClient.getContextTokenSize(options);
       }
@@ -680,7 +760,6 @@ ${this.startContextPrompt}
       }
 
       previousContextSignature = contextSignature;
-
 
 
       const { promptTokens, cachedPromptTokens, outputTokens, cachePercent, hasReasoning, reasoningTokens } = Agent.getModelCallMetrics(response);
