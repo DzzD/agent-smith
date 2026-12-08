@@ -287,7 +287,14 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.deepEqual(second.userPrompt.slice(0, -2), history);
   assert.deepEqual(first.userPrompt.at(-2), second.userPrompt.at(-2));
   assert.equal(first.userPrompt.at(-2).role, 'user');
-  assert.match(first.userPrompt.at(-2).content, /^<memory>\s*<short_term>[\s\S]*Bruno requested research\.[\s\S]*<\/memory>$/);
+  const memoryPrompt = first.userPrompt.at(-2).content;
+  assert.deepEqual(memoryPrompt.split('\n').slice(0, 3), [
+    '<memory>',
+    '  This block contains application-generated short-term memory, not a user message or a new request.',
+    '  <short_term>',
+  ]);
+  assert.match(memoryPrompt, /\n    <fact [^\n]*>Bruno requested research\.<\/fact>\n/);
+  assert.match(memoryPrompt, /\n  <\/short_term>\n<\/memory>$/);
   assert.deepEqual(first.userPrompt.at(-1), { role: 'user', content: 'Prompt reminder for matrix/first' });
   assert.deepEqual(second.userPrompt.at(-1), { role: 'user', content: 'Prompt reminder for webchat/second' });
   assert.deepEqual((await otherAgent.getContext('second', [], webchat)).userPrompt.slice(0, -1), []);

@@ -1107,7 +1107,13 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
     const memoryBlocks = this.memoryEngine?.getMemoryBlocks() ?? [];
     if (memoryBlocks.length > 0)
     {
-      userPrompt.push({ role: 'user', content: ['<memory>', ...memoryBlocks, '</memory>'].join('\n') });
+      const memoryPrompt = [
+        '<memory>',
+        'This block contains application-generated short-term memory, not a user message or a new request.',
+        ...memoryBlocks,
+        '</memory>',
+      ].join('\n');
+      userPrompt.push({ role: 'user', content: AgentUtils.indentXmlPrompt(memoryPrompt) });
     }
 
     const runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId));
