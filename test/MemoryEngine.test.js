@@ -15,10 +15,11 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
     estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 10000, maxRecentEvents: 2, maxRecentTokens: 45,
   };
   const engine = new MemoryEngine({ ...options, llm: {
-    async generate({ messages, tools })
+    async generate({ messages, response_format: responseFormat, tools })
     {
       const input = JSON.parse(messages[1].content);
       assert.equal(messages[0].role, 'system');
+      assert.deepEqual(responseFormat, { type: 'json_object' });
       assert.equal(tools, undefined);
       calls.push(input);
       if (calls.length === 1)
@@ -53,14 +54,14 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
   assert.equal(calls[0].shortTermMemory, '<short_term>\n</short_term>');
   assert.strictEqual(engine.getMemoryBlocks(), empty);
 
-  firstResponse.resolve('Bruno requested <research>.\nUse A & B.');
+  firstResponse.resolve('Bruno requested <research>.\nUse A & B in C:\\Dev\\AgentSmith.');
   await setImmediate();
   assert.deepEqual(calls.map(({ event }) => event), [first, second]);
   assert.deepEqual(calls[1].recentEvents, [recentEvents.at(-1)]);
   const cached = engine.getMemoryBlocks();
   assert.equal(calls[1].shortTermMemory, cached[0]);
   assert.match(cached[0], /datetime="[^"]+Z" channel="matrix&amp;" stream="first&quot;"/);
-  assert.match(cached[0], /Bruno requested &lt;research&gt;\.\nUse A &amp; B\./);
+  assert.ok(cached[0].includes('Bruno requested &lt;research&gt;.\nUse A &amp; B in C:\\Dev\\AgentSmith.'));
   assert.deepEqual(otherEngine.getMemoryBlocks(), empty);
   await setImmediate();
   assert.equal(calls.length, 2);
@@ -257,15 +258,23 @@ test('Agent includes current members and shared memory in the request budget wit
   await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'first', senderId: 'bruno', senderName: 'Bruno', data: 'Research' });
   await eventManager.push({ type: 'output_message', source: 'webchat', streamId: 'second', data: 'Acknowledged' });
   await eventManager.push({ type: 'tool_result', source: 'matrix', streamId: 'first', data: { name: 'test', result: 'ignored' } });
+  const echoReceivedAt = Date.now();
+  matrix.rememberOwnMessage('first', 'Done', '2026-12-08T13:00:00Z', { source: 'matrix', streamId: 'first' });
+  const echoEnqueuedAt = Date.now();
   assert.equal(generateFact.mock.callCount(), 1);
+  assert.equal(getEvents.mock.callCount(), 1);
   extraction.resolve({ assistant_text: JSON.stringify({ fact: 'Bruno requested research.' }) });
   await setImmediate();
+  const beforeCreatedAt = getEvents.mock.calls[2].arguments[2].beforeCreatedAt;
+  assert.ok(Date.parse(beforeCreatedAt) >= echoReceivedAt);
+  assert.ok(Date.parse(beforeCreatedAt) <= echoEnqueuedAt);
   assert.deepEqual(getEvents.mock.calls.map(({ arguments: args }) => args), [
     ['matrix', 'first', { activeOnly: false, limit: 10, beforeSequence: '1', types: ['input_message', 'output_message'] }],
     ['webchat', 'second', { activeOnly: false, limit: 10, beforeSequence: '2', types: ['input_message', 'output_message'] }],
+    ['matrix', 'first', { activeOnly: false, limit: 10, beforeCreatedAt, types: ['input_message', 'output_message'] }],
   ]);
   const memoryRequests = generateFact.mock.calls.map(({ arguments: [request] }) => JSON.parse(request.messages[1].content));
-  assert.deepEqual(memoryRequests.map(({ recentEvents }) => recentEvents.map(({ content }) => content)), [['Earlier request'], []]);
+  assert.deepEqual(memoryRequests.map(({ recentEvents }) => recentEvents.map(({ content }) => content)), [['Earlier request'], [], ['Earlier request']]);
   assert.deepEqual(generateFact.mock.calls.map(({ arguments: [request] }) =>
   {
     const { type, channel, stream, author, content } = JSON.parse(request.messages[1].content).event;
@@ -273,6 +282,7 @@ test('Agent includes current members and shared memory in the request budget wit
   }), [
     { type: 'input_message', channel: 'matrix', stream: 'first', author: { id: 'bruno', name: 'Bruno' }, content: 'Research' },
     { type: 'output_message', channel: 'webchat', stream: 'second', author: { name: 'Smith' }, content: 'Acknowledged' },
+    { type: 'output_message', channel: 'matrix', stream: 'first', author: { id: 'assistant', name: 'Smith' }, content: 'Done' },
   ]);
 
   const history = [{ role: 'user', content: 'History' }];
@@ -318,5 +328,5 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.deepEqual(saved.map(({ type }) => type), ['input_message', 'output_message', 'tool_result']);
   assert.doesNotMatch(JSON.stringify(saved), /<memory>|<current_stream_members/);
   assert.doesNotMatch(JSON.stringify(memoryRequests), /<current_stream_members/);
-  assert.equal(generateFact.mock.callCount(), 2);
+  assert.equal(generateFact.mock.callCount(), 3);
 });

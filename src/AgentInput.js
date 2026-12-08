@@ -158,10 +158,11 @@ export class AgentInput
 
   rememberOwnMessage(streamId, content, datetime, origin)
   {
+    const beforeCreatedAt = new Date().toISOString();
     this.agent.memoryEngine?.injectEvent({
       type: 'output_message', datetime, channel: this.source, stream: streamId,
       author: { id: 'assistant', name: this.agent.name }, origin, content,
-    });
+    }, (limit) => this.agent.eventManager.getMemoryHistory(this.source, streamId, limit, { beforeCreatedAt }));
   }
 
   async activateCrossStreamOutput(event)

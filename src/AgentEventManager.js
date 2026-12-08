@@ -181,26 +181,31 @@ export class AgentEventManager
 
     if (this.agent.memoryEngine && (type === 'input_message' || type === 'output_message'))
     {
-      const projectMessage = (message) => ({
-        type: message.type,
-        datetime: message.createdAt,
-        channel: channelUid,
-        stream: streamId,
-        author: { id: message.senderId, name: message.senderName ?? (message.type === 'output_message' ? this.agent.name : undefined) },
-        origin: message.metadata?.origin,
-        content: message.data,
-      });
       const beforeSequence = pushedEvent.sequence;
-      this.agent.memoryEngine.injectEvent(projectMessage(pushedEvent), async (limit) =>
-      {
-        const history = await this.getEvents(channelUid, streamId, {
-          activeOnly: false, limit, beforeSequence, types: ['input_message', 'output_message'],
-        });
-        return history.map(projectMessage);
-      });
+      this.agent.memoryEngine.injectEvent(this.#projectMemoryMessage(channelUid, streamId, pushedEvent),
+        (limit) => this.getMemoryHistory(channelUid, streamId, limit, { beforeSequence }));
     }
 
     return pushedEvent;
+  }
+
+  #projectMemoryMessage(channelUid, streamId, message)
+  {
+    return {
+      type: message.type,
+      datetime: message.createdAt,
+      channel: channelUid,
+      stream: streamId,
+      author: { id: message.senderId, name: message.senderName ?? (message.type === 'output_message' ? this.agent.name : undefined) },
+      origin: message.metadata?.origin,
+      content: message.data,
+    };
+  }
+
+  async getMemoryHistory(channelUid, streamId, limit, bounds)
+  {
+    const history = await this.getEvents(channelUid, streamId, { activeOnly: false, limit, types: ['input_message', 'output_message'], ...bounds });
+    return history.map((message) => this.#projectMemoryMessage(channelUid, streamId, message));
   }
 
   #containsNul(value)
@@ -228,8 +233,9 @@ export class AgentEventManager
     return await this.getEvents(channelUid, streamId, { activeOnly: true, limit });
   }
 
-  async getEvents(channelUid, streamId, { activeOnly = true, limit = null, eventId = null, beforeSequence = null, types = null } = {})
+  async getEvents(channelUid, streamId, options = {})
   {
+    const { activeOnly = true, limit = null, eventId = null, beforeSequence = null, beforeCreatedAt = null, types = null } = options;
     const stream = await this.resolveStream(channelUid, streamId, { create: false });
 
     if (!stream)
@@ -249,6 +255,11 @@ export class AgentEventManager
     {
       params.push(beforeSequence);
       where += ` AND "sequence" < $${params.length}`;
+    }
+    if (beforeCreatedAt !== null)
+    {
+      params.push(beforeCreatedAt);
+      where += ` AND "created_at" < $${params.length}`;
     }
     if (types !== null)
     {
@@ -525,9 +536,17 @@ export class AgentEventManager
         const messageId = event.messageId || '[unknown]';
         const timestamp = event.timestamp || event.createdAt || 'unknown';
         const parentMessageId = String(event.parentMessageId ?? '').trim();
+        const origin = event.metadata?.origin;
+        const originAttributes = origin
+          ? ` originChannel="${AgentUtils.escapeXmlAttribute(origin.source)}" originStreamId="${AgentUtils.escapeXmlAttribute(origin.streamId)}"`
+          : '';
 
         const contentParts = [
-          `<message channel="${AgentUtils.escapeXmlAttribute(channel)}" streamId="${AgentUtils.escapeXmlAttribute(streamId)}" messageId="${AgentUtils.escapeXmlAttribute(messageId)}" senderId="${AgentUtils.escapeXmlAttribute(event.senderId || 'unknown')}" senderName="${AgentUtils.escapeXmlAttribute(senderName)}" timestamp="${AgentUtils.escapeXmlAttribute(timestamp)}"${parentMessageId ? ` parentMessageId="${AgentUtils.escapeXmlAttribute(parentMessageId)}"` : ''}>`,
+          `<message channel="${AgentUtils.escapeXmlAttribute(channel)}" streamId="${AgentUtils.escapeXmlAttribute(streamId)}"`
+          + ` messageId="${AgentUtils.escapeXmlAttribute(messageId)}" senderId="${AgentUtils.escapeXmlAttribute(event.senderId || 'unknown')}"`
+          + ` senderName="${AgentUtils.escapeXmlAttribute(senderName)}" timestamp="${AgentUtils.escapeXmlAttribute(timestamp)}"`
+          + (parentMessageId ? ` parentMessageId="${AgentUtils.escapeXmlAttribute(parentMessageId)}"` : '')
+          + `${originAttributes}>`,
         ];
 
         if (event.data?.omitted === true)

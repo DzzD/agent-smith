@@ -207,7 +207,7 @@ export class WebChatInput extends AgentInput
     const event = await this.pushEvent({
       type: 'input_message',
       streamId: message.streamId,
-      senderId: ownMessage ? 'assistant' : message.userId,
+      senderId: message.userId,
       senderName: ownMessage ? this.agent.name : message.userName,
       channel: 'webchat',
       messageId: message.messageId,

@@ -57,8 +57,20 @@ test('WebChat sends attachments and HTML references from the calling stream to t
   assert.equal(received.type, 'input_message');
   assert.equal(received.data, 'Report');
   assert.equal(received.streamId, streamId);
-  assert.equal(received.senderId, 'assistant');
+  assert.equal(received.senderId, 'smith');
   assert.deepEqual(received.metadata.origin, { source: 'webchat', streamId: context.streamId });
+  const eventManager = agent.createEventManager();
+  const [promptMessage, legacyPromptMessage, regularPromptMessage] = eventManager.buildEventsPrompt([
+    received,
+    { ...received, senderId: 'assistant', metadata: { origin: { source: 'calendar', streamId: 'scheduled&report' } } },
+    { ...received, metadata: undefined },
+  ]);
+  assert.equal(promptMessage.role, 'user');
+  assert.match(promptMessage.content, /senderId="smith"/);
+  assert.match(promptMessage.content, /originChannel="webchat" originStreamId="agent-smith"/);
+  assert.equal(legacyPromptMessage.role, 'user');
+  assert.match(legacyPromptMessage.content, /originChannel="calendar" originStreamId="scheduled&amp;report"/);
+  assert.doesNotMatch(regularPromptMessage.content, /originChannel=|originStreamId=/);
   const localFile = events.find(event => event.type === 'input_image');
   const [storedFile, storageContext] = appendBuffer.mock.calls[0].arguments;
   assert.equal(localFile.data.tempFileName, storedFile.tempFileName);

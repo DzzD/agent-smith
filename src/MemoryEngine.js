@@ -189,6 +189,7 @@ export class MemoryEngine
         { role: 'system', content: MemoryEngine.#systemPrompt },
         { role: 'user', content: JSON.stringify(input) },
       ],
+      response_format: { type: 'json_object' },
       signal,
     });
 

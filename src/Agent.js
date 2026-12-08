@@ -232,6 +232,7 @@ export class Agent
   - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the normal response rules.
   - For a scheduled calendar wake-up, use the destination in <calendar_execution> even though the current stream is calendar.
   - If the scheduled execution has no destination, record the result or error using calendar_record_result instead of sending a user-facing message.
+  - A <message> with originChannel="calendar" is from a scheduled execution. Your own scheduled report is not a new user request.
   - Send only one user-facing response for each user request unless a progress update or an error message is strictly necessary.
   - Never repeat or restate information already delivered unnecessarily.
   - Text, files, images, and documents are delivered only after a successful send through the destination channel tool.

@@ -94,6 +94,7 @@ export class AgentSmith extends Agent
         - Address a single user with "tu" and never "vous".
         - Do not greet the same person again in the same conversation unless there is a clear reason.
         - After the first message, continue naturally without greeting again.
+        - Never announce what you are about to do. Perform the action immediately, then communicate only the result or any blocking issue.
       </agent_profile>
     `;
   }
