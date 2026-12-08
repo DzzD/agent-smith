@@ -587,7 +587,7 @@ export class MatrixClient
   }
 
 
-  async sendFile(roomId, buffer, fileName, mimeType = 'application/octet-stream', replyToEventId = null)
+  async sendFile(roomId, buffer, fileName, mimeType = 'application/octet-stream', replyToEventId = null, metadata)
   {
     const mxcUrl = await this.client.uploadContent(buffer, mimeType, fileName);
 
@@ -596,6 +596,7 @@ export class MatrixClient
       body: fileName,
       filename: fileName,
       url: mxcUrl,
+      ...(metadata ? { 'fr.asp.agent_smith.metadata': metadata } : {}),
       info: {
         mimetype: mimeType,
         size: buffer.length,
@@ -630,7 +631,7 @@ export class MatrixClient
     };
   }
 
-  async sendImage(roomId, buffer, fileName, mimeType = 'image/png', replyToEventId = null)
+  async sendImage(roomId, buffer, fileName, mimeType = 'image/png', replyToEventId = null, metadata)
   {
     if (!/\.[a-z0-9]+$/i.test(fileName))
     {
@@ -650,6 +651,7 @@ export class MatrixClient
       body: fileName,
       filename: fileName,
       url: mxcUrl,
+      ...(metadata ? { 'fr.asp.agent_smith.metadata': metadata } : {}),
       info: {
         mimetype: mimeType,
         size: buffer.length,

@@ -86,13 +86,18 @@ export class BrowserExtensionInput extends AgentInput
 
   async answer(streamId, message, url = null, format = 'text', filenames = [])
   {
-    await this.#client.sendReply(streamId, (requestId) =>
-      this.#publishReply(streamId, message, url, format, filenames, { agentInput: this, streamId }, requestId));
+    await this.#client.sendReply(streamId, async (requestId) =>
+    {
+      const { reply } = await this.#publishReply(streamId, message, url, format, filenames, { agentInput: this, streamId }, requestId);
+      return reply;
+    });
   }
 
   async sendMessage(streamId, message, url, format, filenames, context)
   {
-    await this.#client.sendMessage(streamId, () => this.#publishReply(streamId, message, url, format, filenames, context, null));
+    const { persistedEvent } = await this.#client.sendMessage(streamId, () =>
+      this.#publishReply(streamId, message, url, format, filenames, context, null));
+    if (persistedEvent.metadata?.receivedCrossStream) await this.activateCrossStreamOutput(persistedEvent);
   }
 
   async #publishReply(streamId, message, url, format, filenames, context, parentMessageId)
@@ -106,8 +111,8 @@ export class BrowserExtensionInput extends AgentInput
       ...(parentMessageId ? { parentMessageId } : {}),
       ...(origin ? { metadata: { origin, receivedCrossStream: true } } : {}), dataType: format, data: text, url, prompt: '',
     }, files);
-    if (origin) await this.activateCrossStreamOutput(persistedEvent);
-    return { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
+    const reply = { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
+    return { reply, persistedEvent };
   }
 
   async #loadReplyFiles(filenames, context)

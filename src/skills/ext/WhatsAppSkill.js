@@ -6,6 +6,7 @@
 import { AgentSkill } from '../../AgentSkill.js';
 import { AgentUtils } from '../../AgentUtils.js';
 
+// TODO: Update this skill later to match the other messaging skills.
 export class WhatsAppSkill extends AgentSkill
 {
   processToolData(toolName)

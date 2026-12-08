@@ -423,17 +423,10 @@ export class WebChatSkill extends AgentSkill
     //   + `messageLength=${String(effectiveMessage ?? '').length} attachments=${attachments.length}`
     // );
 
-    const origin = AgentUtils.getMessageOrigin(context, 'webchat', streamId);
+    const origin = AgentUtils.getMessageOrigin(context);
     const result = await this.webChatClient.sendMessage(
       streamId, effectiveMessage, effectiveFormat, parentMessageId, attachments, ...(origin ? [{ origin }] : []),
     );
-    if (origin)
-    {
-      await this.agent.getInputBySource?.('webchat')?.receiveCrossStreamMessage({
-        origin, streamId, messageId: result.messageId, parentMessageId, message: rawMessage, attachments,
-      });
-    }
-
     const endTimestampMs = Date.now();
     const endIsoTimestamp = new Date(endTimestampMs).toISOString();
     const callDurationMs = endTimestampMs - callStartedAt;
@@ -499,17 +492,10 @@ export class WebChatSkill extends AgentSkill
       : [];
     const attachments = await this.resolveMiniframeAttachmentsForMessage(miniframeHtml, sourceStreamId, sourceAttachments, context);
 
-    const origin = AgentUtils.getMessageOrigin(context, 'webchat', streamId);
+    const origin = AgentUtils.getMessageOrigin(context);
     const result = await this.webChatClient.sendMessage(
       streamId, miniframeHtml, 'miniframe', parentMessageId, attachments, ...(origin ? [{ origin }] : []),
     );
-    if (origin)
-    {
-      await this.agent.getInputBySource?.('webchat')?.receiveCrossStreamMessage({
-        origin, streamId, messageId: result.messageId, parentMessageId, message: miniframeHtml, attachments,
-      });
-    }
-
     return {
       ok: true,
       status: parentMessageId ? 'reply_delivered' : 'message_delivered',

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { ServerResponse } from 'node:http';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentHttpServer } from '../src/app/server/AgentHttpServer.js';
@@ -122,9 +123,18 @@ test('persists and signals a message from Matrix without an active browser exten
 {
   const events = [];
   const wakes = [];
+  const order = [];
   const { input, streamId, request } = await startBrowserExtension(t, {
-    eventManager: { push: async event => ({ ...event, sequence: events.push(event) }) },
-    onInput: (wake) => wakes.push({ ...wake, persistedCount: events.length }),
+    eventManager: { push: async event =>
+    {
+      order.push('persist');
+      return { ...event, sequence: events.push(event) };
+    } },
+    onInput: (wake) =>
+    {
+      order.push('wake');
+      wakes.push({ ...wake, persistedCount: events.length });
+    },
   });
   const matrixContext = { streamId: 'matrix-room', agentInput: { source: 'matrix' } };
   assert.deepEqual(await input.listStreams(), [{ streamId, label: 'Conversation browser extension' }]);
@@ -134,6 +144,12 @@ test('persists and signals a message from Matrix without an active browser exten
   try
   {
     await reader.read();
+    const write = ServerResponse.prototype.write;
+    t.mock.method(ServerResponse.prototype, 'write', function (chunk, ...args)
+    {
+      if (typeof chunk === 'string' && chunk.startsWith('event: changed')) order.push('notify');
+      return write.call(this, chunk, ...args);
+    });
     await assert.rejects(input.sendMessage(randomUUID(), 'Wrong chat', null, 'text', [], matrixContext), /unavailable browser extension conversation/);
     await input.sendMessage(streamId, 'Hello from Matrix', null, 'text', [], matrixContext);
     assert.match(decoder.decode((await reader.read()).value), /event: changed/);
@@ -144,6 +160,7 @@ test('persists and signals a message from Matrix without an active browser exten
     assert.equal(events[0].parentMessageId, undefined);
     assert.deepEqual(events[0].metadata, { origin: { source: 'matrix', streamId: 'matrix-room' }, receivedCrossStream: true });
     assert.deepEqual(wakes, [{ agentInput: input, streamId, persistedCount: 1 }]);
+    assert.deepEqual(order, ['persist', 'notify', 'wake']);
     assert.equal(new Agent().createEventManager().buildEventsPrompt(events)[0].role, 'user');
   }
   finally
@@ -166,6 +183,7 @@ test('answers in an owned browser chat without an active request', async (t) =>
   assert.equal(events[0].type, 'output_message');
   assert.equal(events[0].data, 'Trigger response');
   assert.equal(events[0].parentMessageId, undefined);
+  assert.deepEqual(new Agent().createEventManager().buildEventsPrompt(events), []);
 });
 
 test('bridges browser extension messages, attachments, replies and actions through account-scoped HTTP requests', async (t) =>

@@ -937,11 +937,6 @@ export class WebChatClient
         return true;
       }
 
-      if (payload.senderId === this.userId)
-      {
-        return true;
-      }
-
       void this.messageHandler({
         streamId: payload.streamId,
         userId: payload.senderId,
@@ -951,6 +946,7 @@ export class WebChatClient
         messageId: payload.messageId,
         parentMessageId: payload.parentMessageId ?? null,
         timestamp: payload.timestamp,
+        metadata: payload.metadata,
       });
       return true;
     }

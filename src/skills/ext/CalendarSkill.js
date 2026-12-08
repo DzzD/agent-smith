@@ -61,7 +61,7 @@ export class CalendarSkill extends AgentSkill
       {
         type: 'function',
         name: 'calendar_record_result',
-        description: 'Record the outcome internally when a calendar wake-up has no reply destination.',
+          description: 'Record a self-contained result for a calendar wake-up without a reply destination. Name the task and state what happened.',
         parameters: { type: 'object', properties: { message: instructions }, required: ['message'], additionalProperties: false },
       },
     ];
@@ -81,6 +81,8 @@ export class CalendarSkill extends AgentSkill
     - When the user expects a reminder or answer, set replyTo to the requested source and streamId, normally the requesting conversation.
     - Only set a real communication destination; never assume a chat name is a streamId. Use the destination channel's own messaging tool when due.
     - Without replyTo, perform the work and record the result using calendar_record_result; do not guess a delivery destination.
+    - Write the result in the user's language. Identify the scheduled task and state whether it succeeded, failed, or was only partly completed.
+    - Include the concrete result or reason, e.g. "The scheduled Nightly Backup task failed because the destination disk was full."
     - Use calendar_list to find IDs. In calendar_update omit fields to keep them, or set replyTo to null to clear it.
     - A running occurrence cannot be edited or cancelled. Wait until it finishes to modify or cancel the remaining series.
     - Replacing schedule resets the recurrence count from the new start. Confirm the resulting schedule in natural language, not raw RRULE.

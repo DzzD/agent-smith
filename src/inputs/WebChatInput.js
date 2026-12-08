@@ -147,10 +147,17 @@ export class WebChatInput extends AgentInput
   async handleMessage(message)
   {
     const currentUserId = await this.webChatClient.userId;
+    const ownMessage = message.userId === currentUserId;
+    const origin = ownMessage ? message.metadata?.origin : undefined;
 
-    if (message.userId === currentUserId)
+    if (ownMessage)
     {
-      return;
+      if (!origin || message.eventType === 'reaction') return;
+      if (origin.source === this.source && origin.streamId === message.streamId)
+      {
+        this.rememberOwnMessage(message.streamId, message.message, message.timestamp, origin);
+        return;
+      }
     }
 
 //     console.dir(message);console.log(this.webChatClient?.userId)
@@ -197,18 +204,20 @@ export class WebChatInput extends AgentInput
       : null;
 
     const pendingTriggerEvents = [];
-    await this.pushEvent({
+    const event = await this.pushEvent({
       type: 'input_message',
       streamId: message.streamId,
-      senderId: message.userId,
-      senderName: message.userName,
+      senderId: ownMessage ? 'assistant' : message.userId,
+      senderName: ownMessage ? this.agent.name : message.userName,
       channel: 'webchat',
       messageId: message.messageId,
       parentMessageId,
       timestamp: message.timestamp,
       dataType: 'text',
       data: message.message,
+      ...(origin ? { metadata: { origin } } : {}),
     }, { pendingTriggerEvents });
+    if (origin && !event) return;
 
     for (const attachment of attachments)
     {
@@ -238,9 +247,9 @@ export class WebChatInput extends AgentInput
       }, { pendingTriggerEvents });
     }
 
-    for (const event of pendingTriggerEvents)
+    for (const pendingEvent of pendingTriggerEvents)
     {
-      await this._observeTriggerEvent(event);
+      await this._observeTriggerEvent(pendingEvent);
     }
 
     this.agent.onInput({

@@ -350,18 +350,6 @@ export class MatrixSkill extends AgentSkill
       .replaceAll('&amp;', '&');
   }
 
-  async #pushOutputEvent(event)
-  {
-    const matrixInput = this.agent.inputs.find((input) => input.source === 'matrix');
-
-    if (!matrixInput)
-    {
-      return;
-    }
-
-    await matrixInput.pushEvent(event);
-  }
-
   async matrix_list_streams()
   {
     return { streams: await this.matrixClient.listStreams() };
@@ -381,24 +369,13 @@ export class MatrixSkill extends AgentSkill
     const parentMessageId = normalizedMessageId;
     const message = this.#sanitizeMatrixHtml(deliveredMessage);
 
-    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
+    const origin = AgentUtils.getMessageOrigin(context);
     const metadata = origin ? [{ origin }] : [];
     const sendResult = parentMessageId
       ? await this.matrixClient.sendReply(roomId, parentMessageId, message, true, ...metadata)
       : await this.matrixClient.sendMessage(roomId, message, true, ...metadata);
 
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
-    await this.#receiveCrossStreamMessage({ origin, streamId: roomId, messageId: sentMessageId, parentMessageId, message });
-
-    // this.#pushOutputEvent({
-    //   type: 'output_message',
-    //   streamId: roomId,
-    //   senderId: 'assistant',
-    //   senderName: this.agent.name,
-    //   dataType: 'text',
-    //   data: message,
-    //   prompt: '',
-    // });
 
     return {
       ok: true,
@@ -416,10 +393,9 @@ export class MatrixSkill extends AgentSkill
     const deliveredMessage = args.message;
     const message = this.#sanitizeMatrixHtml(deliveredMessage);
 
-    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
+    const origin = AgentUtils.getMessageOrigin(context);
     const sendResult = await this.matrixClient.sendNotice(roomId, message, true, ...(origin ? [{ origin }] : []));
     const sentMessageId = this.matrixClient.extractMessageId(sendResult);
-    await this.#receiveCrossStreamMessage({ origin, streamId: roomId, messageId: sentMessageId, message });
 
     return {
       ok: true,
@@ -459,7 +435,8 @@ export class MatrixSkill extends AgentSkill
 
     const fileName = args.fileName?.trim() || args.tempFileName.split('/').pop();
 
-    const origin = AgentUtils.getMessageOrigin(context, 'matrix', roomId);
+    const origin = AgentUtils.getMessageOrigin(context);
+    const metadata = origin ? [{ origin }] : [];
     if (message)
     {
       await this.send_matrix_message({ roomId, message }, context);
@@ -469,22 +446,15 @@ export class MatrixSkill extends AgentSkill
 
     if (file.mimeType?.startsWith('image/'))
     {
-      fileSendResult = await this.matrixClient.sendImage(roomId, buffer, fileName, file.mimeType, replyMessageId || null);
+      fileSendResult = await this.matrixClient.sendImage(roomId, buffer, fileName, file.mimeType, replyMessageId || null, ...metadata);
     }
     else
     {
-      fileSendResult = await this.matrixClient.sendFile(roomId, buffer, fileName, file.mimeType, replyMessageId || null);
+      fileSendResult = await this.matrixClient.sendFile(roomId, buffer, fileName, file.mimeType, replyMessageId || null, ...metadata);
     }
 
     const fileMessageId = this.matrixClient.extractMessageId(fileSendResult);
     const resultSize = Number.isFinite(fileSendResult?.size) ? fileSendResult.size : buffer.length;
-    if (origin)
-    {
-      await this.#receiveCrossStreamMessage({
-        origin, streamId: roomId, messageId: fileMessageId, parentMessageId: replyMessageId, message: '',
-        attachments: [{ fileName, mimeType: file.mimeType, dataBase64: buffer.toString('base64') }],
-      });
-    }
 
     return {
       ok: true,
@@ -497,11 +467,6 @@ export class MatrixSkill extends AgentSkill
       size: resultSize,
       ...(fileMessageId ? { messageId: fileMessageId } : {}),
     };
-  }
-
-  async #receiveCrossStreamMessage(message)
-  {
-    if (message.origin) await this.agent?.getInputBySource?.('matrix')?.receiveCrossStreamMessage(message);
   }
 
   async load_matrix_message(args = {}, context = {})

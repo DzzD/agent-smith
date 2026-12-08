@@ -572,8 +572,9 @@ export class BrowserExtensionClient
       throw new Error('Unknown or unavailable browser extension conversation. Use browser_extension_list_streams to choose a destination.');
     }
 
-    await publishMessage();
+    const published = await publishMessage();
     this.#notifyChatChanged(streamId);
+    return published;
   }
 
   async sendReply(streamId, publishReply)

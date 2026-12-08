@@ -96,11 +96,9 @@ export class MatrixInput extends AgentInput
   {
     // console.dir(message);
     const currentUserId = await this.matrixClient.getUserId();
-
-    if (message.sender === currentUserId)
-    {
-      return;
-    }
+    const ownMessage = message.sender === currentUserId;
+    const origin = ownMessage ? message.content?.['fr.asp.agent_smith.metadata']?.origin : undefined;
+    if (ownMessage && (!origin || message.eventType === 'reaction')) return;
 
     if (message.eventType === 'reaction')
     {
@@ -152,8 +150,14 @@ export class MatrixInput extends AgentInput
     const timestamp = typeof message.timestamp === 'string' && message.timestamp.trim()
       ? message.timestamp.trim()
       : new Date().toISOString();
-    const senderId = message.sender ?? 'unknown';
-    const senderName = this.#extractSenderName(senderId);
+    const senderId = ownMessage ? 'assistant' : (message.sender ?? 'unknown');
+    const senderName = ownMessage ? this.agent.name : this.#extractSenderName(senderId);
+
+    if (origin?.source === this.source && origin.streamId === streamId)
+    {
+      this.rememberOwnMessage(streamId, this.matrixClient.extractMessageBody(content) ?? body, timestamp, origin);
+      return;
+    }
 
     const mimeType =
       content['org.matrix.msc1767.file']?.mimetype
@@ -271,7 +275,7 @@ export class MatrixInput extends AgentInput
       };
     }
 
-    await this.pushEvent({
+    const event = await this.pushEvent({
       type: `input_${eventType}`,
       streamId,
       senderId,
@@ -282,7 +286,9 @@ export class MatrixInput extends AgentInput
       timestamp,
       dataType,
       data,
+      ...(origin ? { metadata: { origin } } : {}),
     });
+    if (origin && !event) return;
 
     this.agent.onInput({
       agentInput: this,

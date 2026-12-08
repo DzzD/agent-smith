@@ -156,6 +156,14 @@ export class AgentInput
     if (event) this.agent.onInput({ agentInput: this, streamId });
   }
 
+  rememberOwnMessage(streamId, content, datetime, origin)
+  {
+    this.agent.memoryEngine?.injectEvent({
+      type: 'output_message', datetime, channel: this.source, stream: streamId,
+      author: { id: 'assistant', name: this.agent.name }, origin, content,
+    });
+  }
+
   async activateCrossStreamOutput(event)
   {
     await this._observeTriggerEvent({ ...event, type: 'input_message' });
