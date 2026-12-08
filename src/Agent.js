@@ -512,6 +512,7 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
   createMemoryEngine()
   {
     return new MemoryEngine({
+      agentUuid: this.eventManager?.agentUuid,
       llm: new OpenAIChatCompletion({
         url: this.openAIUrl ?? undefined,
         apiKey: this.openAIKey,
@@ -560,10 +561,10 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
   {
     this.openAIClient = this.createOpenAIClient();
     this.eventManager = this.createEventManager();
-    this.memoryEngine = this.createMemoryEngine();
 
     await this.eventManager.load();
-    this.memoryEngine?.start();
+    this.memoryEngine = this.createMemoryEngine();
+    await this.memoryEngine?.start();
 
     for (const skill of this.skills.values())
     {

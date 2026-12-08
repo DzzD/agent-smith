@@ -1,4 +1,5 @@
 import { AgentUtils } from './AgentUtils.js';
+import { AgentAgent } from './app/db/models/AgentAgent.js';
 
 export class MemoryEngine
 {
@@ -17,11 +18,12 @@ export class MemoryEngine
 
   #queue = [];
   #facts = [];
+  #savedFacts = [];
   #blocks = Object.freeze([]);
   #controller = null;
   #worker = null;
 
-  constructor({ llm, estimateTokens, maxRetentionMs, maxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens })
+  constructor({ llm, estimateTokens, maxRetentionMs, maxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens, agentUuid = null })
   {
     if (!Number.isSafeInteger(maxRetentionMs) || maxRetentionMs <= 0)
     {
@@ -49,11 +51,33 @@ export class MemoryEngine
     this.maxTokens = maxTokens;
     this.maxRecentEvents = maxRecentEvents;
     this.maxRecentTokens = maxRecentTokens;
+    this.agentUuid = agentUuid;
   }
 
-  start()
+  async start()
   {
-    this.#controller ??= new AbortController();
+    if (this.#controller) return;
+
+    const controller = new AbortController();
+    this.#controller = controller;
+    if (this.agentUuid)
+    {
+      this.#worker = this.#restoreShortMemory();
+      try
+      {
+        await this.#worker;
+      }
+      catch (error)
+      {
+        controller.abort();
+        if (this.#controller === controller) this.#controller = null;
+        throw error;
+      }
+      finally
+      {
+        this.#worker = null;
+      }
+    }
     this.#wake();
   }
 
@@ -74,6 +98,24 @@ export class MemoryEngine
   getMemoryBlocks()
   {
     return this.#blocks;
+  }
+
+  async #restoreShortMemory()
+  {
+    this.#savedFacts = await AgentAgent.loadShortMemory(this.agentUuid);
+    this.#facts = [...this.#savedFacts];
+    this.#rotate(Date.now());
+    await this.#persistShortMemory();
+  }
+
+  async #persistShortMemory()
+  {
+    if (!this.agentUuid) return;
+    if (this.#facts.length === this.#savedFacts.length && this.#facts.every((fact, index) => fact === this.#savedFacts[index])) return;
+
+    const snapshot = [...this.#facts];
+    await AgentAgent.saveShortMemory(this.agentUuid, snapshot);
+    this.#savedFacts = snapshot;
   }
 
   #wake()
@@ -102,6 +144,15 @@ export class MemoryEngine
             {
               console.error('[MemoryEngine] Failed to process event:', error);
             }
+          }
+
+          try
+          {
+            await this.#persistShortMemory();
+          }
+          catch (error)
+          {
+            console.error('[MemoryEngine] Failed to persist short memory:', error);
           }
         }
       }

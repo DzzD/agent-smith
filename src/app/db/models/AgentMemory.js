@@ -9,10 +9,52 @@
 
 import { CoreAgentMemory } from '../../../core/db/models/CoreAgentMemory.js';
 import { DbManager } from '../DbManager.js';
+import { DbQueryAgentMemories } from '../queries/DbQueryAgentMemories.js';
 import { AgentMemoryFile } from './AgentMemoryFile.js';
 
 export class AgentMemory extends CoreAgentMemory
 {
+	static #transactionSequence = 0;
+
+	static async store({ agentUuid, streamUuid = null, key, value, keyEmbedding, valueEmbedding, embeddingModel,
+		replaceMemoryUids = [], files = [] })
+	{
+		const connectionUid = `memory-${process.pid}-${++this.#transactionSequence}`;
+		const memory = new AgentMemory(connectionUid);
+		Object.assign(memory, {
+			agentUuid, streamUuid, key, value, embeddingModel,
+			keyEmbedding: JSON.stringify(keyEmbedding), valueEmbedding: JSON.stringify(valueEmbedding),
+		});
+		await memory.saveReplacing(replaceMemoryUids, files);
+		return { memoryUid: memory.uuid, files: await AgentMemoryFile.listForMemory(memory.uuid) };
+	}
+
+	static async *searchByEmbedding({ agentUuid, embedding, embeddingModel, minimumScore, limit })
+	{
+		const memories = new DbQueryAgentMemories();
+		try
+		{
+			const params = [JSON.stringify(embedding), agentUuid, embeddingModel, minimumScore];
+			await memories.search('"score" >= $4', params, { order: '"score" DESC', limit });
+
+			while (await memories.next())
+			{
+				const { uuid, streamUuid, key, value, embeddingModel } = memories.memory;
+				yield {
+					memoryUid: uuid, streamUuid, key, value, embeddingModel,
+					keySimilarity: Number(memories.getFieldValue('key_similarity')),
+					valueSimilarity: Number(memories.getFieldValue('value_similarity')),
+					score: Number(memories.getFieldValue('score')),
+					files: await AgentMemoryFile.listForMemory(uuid),
+				};
+			}
+		}
+		finally
+		{
+			memories.close();
+		}
+	}
+
 	async saveReplacing(replaceMemoryUids = [], files = [])
 	{
 		const connector = DbManager.getConnector(this._databaseName, this._connectionUid);

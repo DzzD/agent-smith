@@ -68,7 +68,11 @@ The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_
 
 The memory engine processes incoming and outgoing messages in order without blocking the main agent. The agent supplies up to 10 preceding messages from the same stream; the memory model uses them only to interpret the current event. A custom engine can set `maxRecentEvents` and `maxRecentTokens` (defaults to the fact budget). The oldest preceding messages are dropped first to fit the context budget.
 
-Facts live in RAM, are shared across streams of the same agent, and are not written to stream history. They expire during event processing after `memoryMaxRetentionMs` (default 7 days). `memoryMaxTokens` accepts a positive integer or a percentage of the main model context window (default `5%`). Token estimates use the main chat client's current `averageCharsPerToken`. When the fact budget is exceeded, the oldest facts are removed first. No maintenance or model calls run while the queue is empty.
+Run `npm run db:update` before starting this version (schema 21). Short-term facts are shared across streams of the same agent, restored from `agent.short_memory` at startup, and never written to stream history. The memory worker saves the snapshot when facts change; prompt construction reads only the in-memory cache.
+
+The retention and token limits apply on restoration and during event processing. `memoryMaxRetentionMs` defaults to 7 days. `memoryMaxTokens` accepts a positive integer or a percentage of the main model context window (default `5%`). Token estimates use the main chat client's current `averageCharsPerToken`. When the fact budget is exceeded, the oldest facts are removed first. After startup, no maintenance or model calls run while the queue is empty.
+
+`MemorySkill` uses `AgentMemory` for voluntary long-term storage and vector search in the existing `memory` table. Future automatic medium-term memory can use the same model and table. Automatic acquisition and recall of durable memories are not enabled.
 
 ## On-demand skills
 

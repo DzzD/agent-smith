@@ -6,8 +6,6 @@
 import { AgentSkill } from '../../AgentSkill.js';
 import { AgentMemory } from '../../app/db/models/AgentMemory.js';
 import { AgentMemoryFile } from '../../app/db/models/AgentMemoryFile.js';
-import { DbQueryAgentMemories } from '../../app/db/queries/DbQueryAgentMemories.js';
-import { DbQueryAgentMemoryFiles } from '../../app/db/queries/DbQueryAgentMemoryFiles.js';
 import { OpenAIEmbedding } from '../../net/client/openai/OpenAIEmbedding.js';
 
 export class MemorySkill extends AgentSkill
@@ -24,7 +22,6 @@ export class MemorySkill extends AgentSkill
     this.embeddingModel = model;
     this.minimumScore = minimumScore;
     this.openAIClient = new OpenAIEmbedding({ url, apiKey, model });
-    this.transactionSequence = 0;
     this.description = 'Stores and retrieves durable semantic memories shared across all streams of the current agent.';
 
     this.tools = [
@@ -179,40 +176,20 @@ export class MemorySkill extends AgentSkill
       input: [query],
       model: this.embeddingModel,
     });
-    const queryEmbedding = response.embeddings[0];
-    const memories = new DbQueryAgentMemories();
+    const memories = AgentMemory.searchByEmbedding({
+      agentUuid: this.agent.eventManager.agentUuid, embedding: response.embeddings[0],
+      embeddingModel: this.embeddingModel, minimumScore: this.minimumScore, limit,
+    });
     const results = [];
 
-    try
+    for await (const result of memories)
     {
-      const searchParams = [JSON.stringify(queryEmbedding), this.agent.eventManager.agentUuid, this.embeddingModel];
-      await memories.search('"score" >= $4', [...searchParams, this.minimumScore], { order: '"score" DESC', limit });
-
-      while (await memories.next())
+      if (results.length > 0 && JSON.stringify([...results, result]).length > this.agent.inlineToolMaxSize)
       {
-        const result = {
-          memoryUid: memories.memory.uuid,
-          streamUuid: memories.memory.streamUuid,
-          key: memories.memory.key,
-          value: memories.memory.value,
-          embeddingModel: memories.memory.embeddingModel,
-          keySimilarity: Number(memories.getFieldValue('key_similarity')),
-          valueSimilarity: Number(memories.getFieldValue('value_similarity')),
-          score: Number(memories.getFieldValue('score')),
-          files: await this.#getMemoryFiles(memories.memory.uuid),
-        };
-
-        if (results.length > 0 && JSON.stringify([...results, result]).length > this.agent.inlineToolMaxSize)
-        {
-          break;
-        }
-
-        results.push(result);
+        break;
       }
-    }
-    finally
-    {
-      memories.close();
+
+      results.push(result);
     }
 
     return results;
@@ -242,15 +219,6 @@ export class MemorySkill extends AgentSkill
       model: this.embeddingModel,
     });
     const [keyEmbedding, valueEmbedding] = response.embeddings;
-    const connectionUid = `memory-${process.pid}-${++this.transactionSequence}`;
-    const memory = new AgentMemory(connectionUid);
-    memory.agentUuid = this.agent.eventManager.agentUuid;
-    memory.streamUuid = stream.uuid;
-    memory.key = key;
-    memory.value = value;
-    memory.keyEmbedding = JSON.stringify(keyEmbedding);
-    memory.valueEmbedding = JSON.stringify(valueEmbedding);
-    memory.embeddingModel = this.embeddingModel;
     const tempFileManager = this.agent.skills.get('TempFileManagerSkill');
     const files = [];
 
@@ -264,93 +232,40 @@ export class MemorySkill extends AgentSkill
       files.push(await tempFileManager._getFile(tempFileName, context.streamId, true, context));
     }
 
-    await memory.saveReplacing(replaceMemoryUids, files);
-
-    return {
-      memoryUid: memory.uuid,
-      files: await this.#getMemoryFiles(memory.uuid),
-    };
+    return await AgentMemory.store({
+      agentUuid: this.agent.eventManager.agentUuid, streamUuid: stream.uuid, key, value,
+      keyEmbedding, valueEmbedding, embeddingModel: this.embeddingModel, replaceMemoryUids, files,
+    });
   }
 
   async memory_file_download({ memoryFileUid, tempFileName = null }, context = {})
   {
-    const memoryFile = new AgentMemoryFile();
+    const memoryFile = await AgentMemoryFile.getForAgent(this.agent.eventManager.agentUuid, memoryFileUid);
+    const destination = tempFileName ?? `memory/${memoryFile.memoryUuid}/${memoryFile.uuid}/${memoryFile.name}`;
+    const tempFileManager = this.agent.skills.get('TempFileManagerSkill');
 
-    try
+    if (!tempFileManager)
     {
-      await memoryFile.search(`
-        "uuid" = $1
-        AND "memory_uuid" IN
-        (
-          SELECT "uuid"
-          FROM "memory"
-          WHERE "agent_uuid" = $2
-        )
-          `, [memoryFileUid, this.agent.eventManager.agentUuid], { limit: 1 });
-
-      if (!(await memoryFile.next()))
-      {
-        throw new Error(`Memory file not found or inaccessible: ${memoryFileUid}`);
-      }
-
-      const destination = tempFileName ?? `memory/${memoryFile.memoryUuid}/${memoryFile.uuid}/${memoryFile.name}`;
-      const tempFileManager = this.agent.skills.get('TempFileManagerSkill');
-
-      if (!tempFileManager)
-      {
-        throw new Error('memory_file_download requires TempFileManagerSkill.');
-      }
-
-      await tempFileManager.createFile({
-        streamId: context.streamId,
-        tempFileName: destination,
-        mimeType: memoryFile.mimeType,
-        description: memoryFile.description,
-        owner: 'memory',
-        permanent: false,
-        data: memoryFile.data,
-      }, context);
-
-      return {
-        success: true,
-        message: `Memory file is available in ${destination}.`,
-        memoryFileUid: memoryFile.uuid,
-        tempFileName: destination,
-        mimeType: memoryFile.mimeType,
-        size: memoryFile.data.length,
-      };
-    }
-    finally
-    {
-      memoryFile.close();
-    }
-  }
-
-  async #getMemoryFiles(memoryUuid)
-  {
-    const query = new DbQueryAgentMemoryFiles();
-    const files = [];
-
-    try
-    {
-      await query.search('"memory_uuid" = $1', [memoryUuid], { order: '"memory_file"->>\'name\' ASC' });
-
-      while (await query.next())
-      {
-        files.push({
-          memoryFileUid: query.memoryFile.uuid,
-          name: query.memoryFile.name,
-          mimeType: query.memoryFile.mimeType,
-          description: query.memoryFile.description,
-          size: query.size,
-        });
-      }
-    }
-    finally
-    {
-      query.close();
+      throw new Error('memory_file_download requires TempFileManagerSkill.');
     }
 
-    return files;
+    await tempFileManager.createFile({
+      streamId: context.streamId,
+      tempFileName: destination,
+      mimeType: memoryFile.mimeType,
+      description: memoryFile.description,
+      owner: 'memory',
+      permanent: false,
+      data: memoryFile.data,
+    }, context);
+
+    return {
+      success: true,
+      message: `Memory file is available in ${destination}.`,
+      memoryFileUid: memoryFile.uuid,
+      tempFileName: destination,
+      mimeType: memoryFile.mimeType,
+      size: memoryFile.data.length,
+    };
   }
 }

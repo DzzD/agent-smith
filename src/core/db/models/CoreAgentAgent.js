@@ -21,11 +21,13 @@ export class CoreAgentAgent extends DbObject
     _name;
     _createdAt;
     _updatedAt;
+    _shortMemory;
     __uuid;
     __uid;
     __name;
     __createdAt;
     __updatedAt;
+    __shortMemory;
 
 
     constructor(connectionUid = null)
@@ -87,6 +89,16 @@ export class CoreAgentAgent extends DbObject
                     isNullable: false,
                     defaultValue: 'now()',
                     foreignKey: null
+                },
+           short_memory:
+                {
+                    columnName: "short_memory",
+                    attributeName: "_shortMemory",
+                    isPrimaryKey: false,
+                    dataType: "jsonb",
+                    isNullable: false,
+                    defaultValue: "'[]'::jsonb",
+                    foreignKey: null
                 }
         };
 
@@ -108,6 +120,9 @@ export class CoreAgentAgent extends DbObject
 
         this._updatedAt = null;
         this.__updatedAt = null;
+
+        this._shortMemory = null;
+        this.__shortMemory = null;
     }
 
     get uuid()
@@ -158,6 +173,16 @@ export class CoreAgentAgent extends DbObject
     set updatedAt(updatedAt)
     {
         this._updatedAt = updatedAt;
+    }
+
+    get shortMemory()
+    {
+        return this._shortMemory;
+    }
+
+    set shortMemory(shortMemory)
+    {
+        this._shortMemory = shortMemory;
     }
 
     async getAgentAccounts()

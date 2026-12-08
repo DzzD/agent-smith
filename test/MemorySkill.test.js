@@ -188,15 +188,10 @@ test('MemorySkill shares memories across streams while enforcing agent ownership
     value: 'value-opposite',
     tempFileNames: ['memory/source.txt'],
   }, contextA);
-  const valueRanked = new AgentMemory();
-  valueRanked.agentUuid = agent.eventManager.agentUuid;
-  valueRanked.streamUuid = null;
-  valueRanked.key = 'key-orthogonal';
-  valueRanked.value = 'value-first';
-  valueRanked.keyEmbedding = JSON.stringify(embeddings.get(valueRanked.key));
-  valueRanked.valueEmbedding = JSON.stringify(embeddings.get(valueRanked.value));
-  valueRanked.embeddingModel = 'memory-model';
-  await valueRanked.save(true);
+  const valueRanked = await AgentMemory.store({
+    agentUuid: agent.eventManager.agentUuid, key: 'key-orthogonal', value: 'value-first', embeddingModel: 'memory-model',
+    keyEmbedding: embeddings.get('key-orthogonal'), valueEmbedding: embeddings.get('value-first'),
+  });
   assert.match(keyRanked.memoryUid, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(Object.keys(keyRanked), ['memoryUid', 'files']);
   assert.equal(keyRanked.files.length, 1);
@@ -233,7 +228,7 @@ test('MemorySkill shares memories across streams while enforcing agent ownership
   const results = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextB);
   assert.equal(embeddingCalls.length, callCountBeforeSearch + 1);
   assert.deepEqual(embeddingCalls.at(-1).texts, ['query-first']);
-  assert.deepEqual(results.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid, valueRanked.uuid, otherStreamMemory.memoryUid]);
+  assert.deepEqual(results.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid, valueRanked.memoryUid, otherStreamMemory.memoryUid]);
   assert.equal(results[0].keySimilarity, 1);
   assert.equal(results[0].score, 1);
   assert.equal(results[1].keySimilarity, 0);

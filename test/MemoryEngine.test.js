@@ -3,6 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentInput } from '../src/AgentInput.js';
+import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
 import { MemoryEngine } from '../src/MemoryEngine.js';
 
@@ -110,6 +111,52 @@ test('MemoryEngine evicts the oldest facts by token budget and expires facts onl
   engine.injectEvent({ channel: 'matrix', stream: 'room', content: 'Too large' });
   await setImmediate();
   assert.strictEqual(engine.getMemoryBlocks(), empty);
+});
+
+test('MemoryEngine restores and trims snapshots before processing queued events', async (t) =>
+{
+  const now = Date.parse('2026-12-08T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const pendingLoad = Promise.withResolvers();
+  const expired = { createdAt: now - 1000, xml: '  <fact>Expired</fact>' };
+  const oversized = { createdAt: now - 500, xml: `  <fact>${'x'.repeat(250)}</fact>` };
+  const retained = { createdAt: now - 100, xml: '  <fact datetime="original" channel="matrix" stream="room">Retained</fact>' };
+  const agentUuid = '7b18ea6b-5233-434f-9016-372c3a85d255';
+  const load = t.mock.method(AgentAgent, 'loadShortMemory', () => pendingLoad.promise);
+  const save = t.mock.method(AgentAgent, 'saveShortMemory', async () => {});
+  const generate = t.mock.fn(async ({ messages }) =>
+  {
+    const { shortTermMemory, event } = JSON.parse(messages[1].content);
+    if (event.content === 'New fact') assert.match(shortTermMemory, /Retained/);
+    return { assistant_text: JSON.stringify({ fact: event.content }) };
+  });
+  const engine = new MemoryEngine({
+    llm: { generate }, estimateTokens: (content) => content.length, maxRetentionMs: 1000, maxTokens: 250, agentUuid,
+  });
+  t.after(() => engine.stop());
+
+  const startup = engine.start();
+  engine.injectEvent({ channel: 'webchat', stream: 'other', content: 'New fact' });
+  assert.deepEqual(engine.getMemoryBlocks(), []);
+  assert.equal(generate.mock.callCount(), 0);
+  pendingLoad.resolve([expired, oversized, retained]);
+  await startup;
+  await setImmediate();
+  assert.deepEqual(load.mock.calls[0].arguments, [agentUuid]);
+  assert.deepEqual(save.mock.calls[0].arguments, [agentUuid, [retained]]);
+  const [restored, added] = save.mock.calls[1].arguments[1];
+  assert.deepEqual(restored, retained);
+  assert.deepEqual(added, {
+    createdAt: now, xml: `  <fact datetime="${new Date(now).toISOString()}" channel="webchat" stream="other">New fact</fact>`,
+  });
+  engine.injectEvent({ channel: 'webchat', stream: 'other', content: null });
+  await setImmediate();
+  assert.equal(save.mock.callCount(), 2);
+  t.mock.timers.tick(1000);
+  engine.injectEvent({ channel: 'webchat', stream: 'other', content: null });
+  await setImmediate();
+  assert.deepEqual(save.mock.calls[2].arguments, [agentUuid, []]);
+  assert.deepEqual(engine.getMemoryBlocks(), []);
 });
 
 test('Agent creates memory at startup and estimates its token usage with the main client ratio', async (t) =>

@@ -11,4 +11,26 @@ import { CoreAgentAgent } from '../../../core/db/models/CoreAgentAgent.js';
 
 export class AgentAgent extends CoreAgentAgent
 {
+	static async loadShortMemory(agentUuid)
+	{
+		const agent = new AgentAgent();
+		try
+		{
+			await agent.search('"uuid" = $1', [agentUuid], { limit: 1 });
+			if (!(await agent.next())) throw new Error(`Agent not found: ${agentUuid}`);
+			return agent.shortMemory;
+		}
+		finally
+		{
+			agent.close();
+		}
+	}
+
+	static async saveShortMemory(agentUuid, facts)
+	{
+		const agent = new AgentAgent();
+		agent.fromRow({ uuid: agentUuid });
+		agent.shortMemory = JSON.stringify(facts);
+		await agent.save();
+	}
 }

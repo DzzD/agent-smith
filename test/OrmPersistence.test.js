@@ -1,13 +1,87 @@
 ﻿import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { Agent } from '../src/Agent.js';
 import { AgentEventManager } from '../src/AgentEventManager.js';
 import { DbManager } from '../src/app/db/DbManager.js';
+import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentStream } from '../src/app/db/models/AgentStream.js';
 import { AgentAccount } from '../src/app/db/models/AgentAccount.js';
 import { AgentStreamBrowserExtensionUser } from '../src/app/db/models/AgentStreamBrowserExtensionUser.js';
 import { AgentCalendarSchedule } from '../src/app/db/models/AgentCalendarSchedule.js';
 import { PostgresTestDatabase } from './PostgresTestDatabase.js';
+
+test('short memory survives an agent restart without changing other agent columns or rows', async (t) =>
+{
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
+
+  const previousDatabase = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, connectionString: database.connectionString });
+  const record = new AgentAgent();
+  const otherRecord = new AgentAgent();
+  const agent = new Agent({ agentUid: 'short-memory' });
+  const restarted = new Agent({ agentUid: agent.agentUid });
+  try
+  {
+    Object.assign(record, { uid: agent.agentUid, name: 'Original' });
+    otherRecord.uid = 'other-agent';
+    await record.save(true);
+    await otherRecord.save(true);
+    assert.deepEqual(record.shortMemory, []);
+    assert.deepEqual(otherRecord.shortMemory, []);
+
+    await agent.start();
+    const written = Promise.withResolvers();
+    const saveShortMemory = AgentAgent.saveShortMemory;
+    t.mock.method(AgentAgent, 'saveShortMemory', async (agentUuid, facts) =>
+    {
+      try
+      {
+        record.name = 'Renamed during the write';
+        await record.save();
+        await saveShortMemory(agentUuid, facts);
+        written.resolve(facts);
+      }
+      catch (error)
+      {
+        written.reject(error);
+        throw error;
+      }
+    });
+    t.mock.method(agent.memoryEngine.llm, 'generate', async () => ({ assistant_text: '{"fact":"Persist this fact"}' }));
+    agent.memoryEngine.injectEvent({ channel: 'matrix', stream: 'room' });
+    const snapshot = await written.promise;
+    const blocks = agent.memoryEngine.getMemoryBlocks();
+    await agent.stop();
+
+    assert.deepEqual(await AgentAgent.loadShortMemory(record.uuid), snapshot);
+    assert.deepEqual(await AgentAgent.loadShortMemory(otherRecord.uuid), []);
+    const reloaded = new AgentAgent();
+    try
+    {
+      await reloaded.search('"uuid" = $1', [record.uuid], { limit: 1 });
+      assert.equal(await reloaded.next(), true);
+      assert.equal(reloaded.name, 'Renamed during the write');
+    }
+    finally
+    {
+      reloaded.close();
+    }
+    await restarted.start();
+    assert.match(blocks[0], /channel="matrix" stream="room">Persist this fact/);
+    assert.deepEqual(restarted.memoryEngine.getMemoryBlocks(), blocks);
+  }
+  finally
+  {
+    await agent.stop();
+    await restarted.stop();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previousDatabase === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previousDatabase;
+  }
+});
 
 test('calendar transitions and account persistence use an isolated PostgreSQL database', async (t) =>
 {
