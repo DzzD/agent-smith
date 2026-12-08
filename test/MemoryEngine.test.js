@@ -21,8 +21,12 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
       assert.equal(messages[0].role, 'system');
       assert.equal(tools, undefined);
       calls.push(input);
-      const fact = calls.length === 1 ? await firstResponse.promise : null;
-      return { assistant_text: JSON.stringify({ fact }) };
+      if (calls.length === 1)
+      {
+        const fact = await firstResponse.promise;
+        return { assistant_text: `\`\`\`json\n${JSON.stringify({ fact }, null, 2)}\n\`\`\`` };
+      }
+      return { assistant_text: '{"fact":null}' };
     },
   } });
   const otherEngine = new MemoryEngine({ ...options, llm: engine.llm });

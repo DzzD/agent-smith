@@ -197,7 +197,9 @@ export class MemoryEngine
       return;
     }
 
-    const { fact } = JSON.parse(response.assistant_text);
+    const text = response.assistant_text.trim();
+    const fencedJson = text.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
+    const { fact } = JSON.parse(fencedJson?.[1] ?? text);
     const now = Date.now();
 
     if (typeof fact === 'string' && fact.trim())

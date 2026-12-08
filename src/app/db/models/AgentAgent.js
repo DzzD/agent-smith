@@ -18,7 +18,12 @@ export class AgentAgent extends CoreAgentAgent
 		{
 			await agent.search('"uuid" = $1', [agentUuid], { limit: 1 });
 			if (!(await agent.next())) throw new Error(`Agent not found: ${agentUuid}`);
-			return agent.shortMemory;
+			const shortMemory = agent.shortMemory;
+			if (shortMemory === undefined)
+			{
+				throw new Error('Missing agent.short_memory. Apply database migration 21 before starting the agent.');
+			}
+			return shortMemory;
 		}
 		finally
 		{
