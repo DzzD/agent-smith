@@ -405,19 +405,23 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
     };
   }
 
-  async onNoToolCallError(agentInput, streamId, content)
+  async onNoToolCallError(agentInput, streamId, content, declaredTools = new Set())
   {
+    const channelTool = `send_${agentInput.source}_message`;
+    const replyInstruction = declaredTools.has(channelTool)
+      ? `If a user-facing reply is still needed in this stream, call the messaging skill tool "${channelTool}".`
+      : 'If a user-facing reply is still needed, call an available messaging skill tool for the intended destination.';
     const error = content
       ? [
           'Plain assistant text is not allowed.',
-          'Use the current channel messaging tool unless the user explicitly requested a different destination.',
           'Do not repeat the response as plain text.',
         ]
-      : [
-          'You must always call at least one tool.',
-          'If no user-facing response or useful action is needed, call yield_until_next_event.',
-          'Otherwise, use the appropriate tool, including the messaging tool for the intended destination.',
-        ];
+      : ['You must always call at least one tool.'];
+    error.push(
+      replyInstruction,
+      'For a different reply destination, use its messaging skill tool. For other work, call the tool that advances the task.',
+      'If no user-facing response or useful action is needed, call yield_until_next_event.',
+    );
 
     await agentInput.pushEvent({
       streamId,
@@ -839,7 +843,8 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
         await this.onNoToolCallError(
           agentInput,
           streamId,
-          content
+          content,
+          declaredTools
         );
 
         continue;
