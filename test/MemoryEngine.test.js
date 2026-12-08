@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
+import test from 'node:test';
+import { Agent } from '../src/Agent.js';
+import { AgentInput } from '../src/AgentInput.js';
+import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
+import { MemoryEngine } from '../src/MemoryEngine.js';
+
+test('MemoryEngine waits for events, processes FIFO asynchronously, and caches isolated XML blocks', async (t) =>
+{
+  const firstResponse = Promise.withResolvers();
+  const calls = [];
+  const options = {
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 10000, maxRecentEvents: 2, maxRecentTokens: 45,
+  };
+  const engine = new MemoryEngine({ ...options, llm: {
+    async generate({ messages, tools })
+    {
+      const input = JSON.parse(messages[1].content);
+      assert.equal(messages[0].role, 'system');
+      assert.equal(tools, undefined);
+      calls.push(input);
+      const fact = calls.length === 1 ? await firstResponse.promise : null;
+      return { assistant_text: JSON.stringify({ fact }) };
+    },
+  } });
+  const otherEngine = new MemoryEngine({ ...options, llm: engine.llm });
+  engine.start();
+  otherEngine.start();
+  const empty = engine.getMemoryBlocks();
+  await setImmediate();
+  assert.equal(calls.length, 0);
+
+  const first = { type: 'input_message', channel: 'matrix&', stream: 'first"', author: 'Bruno', text: 'Research' };
+  const second = { type: 'output_message', channel: 'webchat', stream: 'second', author: 'Smith', text: 'Done' };
+  assert.equal(engine.injectEvent(first), undefined);
+  const recentEvents = [{ text: 'Outside the limit' }, { text: 'Too long to retain alongside the latest event' }, { text: 'Newest' }];
+  const loadHistory = t.mock.fn(async (limit) =>
+  {
+    assert.equal(limit, 2);
+    return recentEvents;
+  });
+  engine.injectEvent(second, loadHistory);
+  assert.equal(calls.length, 0);
+  await setImmediate();
+  assert.deepEqual(calls.map(({ event }) => event), [first]);
+  assert.equal(loadHistory.mock.callCount(), 0);
+  assert.equal(calls[0].shortTermMemory, '<short_term>\n</short_term>');
+  assert.strictEqual(engine.getMemoryBlocks(), empty);
+
+  firstResponse.resolve('Bruno requested <research>.\nUse A & B.');
+  await setImmediate();
+  assert.deepEqual(calls.map(({ event }) => event), [first, second]);
+  assert.deepEqual(calls[1].recentEvents, [recentEvents.at(-1)]);
+  const cached = engine.getMemoryBlocks();
+  assert.equal(calls[1].shortTermMemory, cached[0]);
+  assert.match(cached[0], /datetime="[^"]+Z" channel="matrix&amp;" stream="first&quot;"/);
+  assert.match(cached[0], /Bruno requested &lt;research&gt;\.\nUse A &amp; B\./);
+  assert.deepEqual(otherEngine.getMemoryBlocks(), empty);
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  assert.strictEqual(engine.getMemoryBlocks(), cached);
+  await engine.stop();
+  await otherEngine.stop();
+});
+
+test('MemoryEngine evicts the oldest facts by token budget and expires facts only on new events', async (t) =>
+{
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-08T13:00:00Z') });
+  const calls = [];
+  const engine = new MemoryEngine({
+    llm: {
+      async generate({ messages })
+      {
+        const input = JSON.parse(messages[1].content);
+        calls.push(input);
+        return { assistant_text: JSON.stringify({ fact: input.event.content }) };
+      },
+    },
+    estimateTokens: (content) => content.length,
+    maxRetentionMs: 1000,
+    maxTokens: 250,
+  });
+  t.after(() => engine.stop());
+  engine.start();
+
+  for (const content of ['First fact', 'Second fact', 'Third fact'])
+  {
+    engine.injectEvent({ channel: 'matrix', stream: 'room', content });
+    await setImmediate();
+    t.mock.timers.tick(100);
+  }
+
+  const beforeExpiry = engine.getMemoryBlocks();
+  assert.match(beforeExpiry[0], /Second fact[\s\S]*Third fact/);
+  assert.doesNotMatch(beforeExpiry[0], /First fact/);
+  assert.ok(`<memory>\n${beforeExpiry[0]}\n</memory>`.length <= engine.maxTokens);
+  t.mock.timers.tick(1000);
+  await setImmediate();
+  assert.equal(calls.length, 3);
+  assert.strictEqual(engine.getMemoryBlocks(), beforeExpiry);
+
+  engine.injectEvent({ channel: 'webchat', stream: 'other', content: null });
+  await setImmediate();
+  assert.doesNotMatch(calls[3].shortTermMemory, /Second fact|Third fact/);
+  assert.deepEqual(engine.getMemoryBlocks(), []);
+
+  engine.maxTokens = 1;
+  const empty = engine.getMemoryBlocks();
+  engine.injectEvent({ channel: 'matrix', stream: 'room', content: 'Too large' });
+  await setImmediate();
+  assert.strictEqual(engine.getMemoryBlocks(), empty);
+});
+
+test('Agent creates memory at startup and estimates its token usage with the main client ratio', async (t) =>
+{
+  const agent = new Agent({
+    openAIUrl: 'https://agent.example/', openAIKey: 'agent-key', openAIModel: 'agent-model', maxContextSize: 10000,
+  });
+  const eventManager = agent.createEventManager();
+  t.mock.method(eventManager, 'load', async () => {});
+  t.mock.method(agent, 'createEventManager', () => eventManager);
+  await agent.start();
+  t.after(() => agent.stop());
+  const engine = agent.memoryEngine;
+  assert.equal(engine.maxRetentionMs, 604800000);
+  assert.equal(engine.maxTokens, 500);
+  assert.equal(engine.maxRecentEvents, 10);
+  assert.notStrictEqual(engine.llm, agent.openAIClient);
+  assert.equal(engine.llm.request.model, 'agent-model');
+  assert.equal(engine.llm.apiKey, agent.openAIClient.apiKey);
+  assert.equal(engine.llm.url, agent.openAIClient.url);
+
+  const content = '<memory><short_term>Test fact</short_term></memory>';
+  const options = { input: [{ role: 'user', content }] };
+  const serialized = agent.openAIClient.serializeContextForTokenEstimate(agent.openAIClient.buildRequest(options));
+  const initial = engine.estimateTokens(content);
+  agent.openAIClient.updateAverageCharsPerTokenFromUsage(agent.openAIClient.buildRequest(options), { usage: { prompt_tokens: 7 } });
+  assert.equal(engine.estimateTokens(content), Math.ceil(serialized.length / agent.openAIClient.averageCharsPerToken));
+  assert.notEqual(engine.estimateTokens(content), initial);
+});
+
+test('Agent can opt out of automatic memory through its factory', async (t) =>
+{
+  const agent = new Agent();
+  const eventManager = agent.createEventManager();
+  const input = new AgentInput({ source: 'matrix' }).addStream('room');
+  input.start = async () => {};
+  agent.registerInput(input);
+  t.mock.method(eventManager, 'load', async () => {});
+  t.mock.method(eventManager, 'resolveStream', async () => ({ uuid: 'stream-uuid' }));
+  const getEvents = t.mock.method(eventManager, 'getEvents', async () => []);
+  t.mock.method(AgentEvent.prototype, 'save', async () => {});
+  t.mock.method(agent, 'createEventManager', () => eventManager);
+  const factory = t.mock.method(agent, 'createMemoryEngine', () => null);
+
+  await agent.start();
+  t.after(() => agent.stop());
+  assert.equal(factory.mock.callCount(), 1);
+  assert.equal(agent.memoryEngine, null);
+  await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'room', data: 'Request' });
+  const { userPrompt } = await agent.getContext('room', []);
+  assert.equal(getEvents.mock.callCount(), 0);
+  assert.equal(userPrompt.length, 1);
+  assert.match(userPrompt[0].content, /<runtime_protocol>/);
+});
+
+test('Agent observes saved messages and injects shared memory before the reminder, outside compression history', async (t) =>
+{
+  const agent = new Agent({ name: 'Smith', openAIModel: 'agent-model', maxContextSize: 20000, memoryMaxTokens: '5%' });
+  const otherAgent = new Agent({ memoryMaxTokens: 300, memoryMaxRetentionMs: 30000 });
+  const eventManager = agent.createEventManager();
+  agent.eventManager = eventManager;
+  agent.openAIClient = agent.createOpenAIClient();
+  agent.memoryEngine = agent.createMemoryEngine();
+  otherAgent.memoryEngine = otherAgent.createMemoryEngine();
+  const matrix = new AgentInput({ source: 'matrix' }).addStream('first');
+  const webchat = new AgentInput({ source: 'webchat' }).addStream('second');
+  agent.registerInput(matrix);
+  agent.registerInput(webchat);
+  assert.equal(agent.memoryEngine.maxTokens, 1000);
+  assert.equal(otherAgent.memoryEngine.maxTokens, 300);
+  assert.equal(otherAgent.memoryEngine.maxRetentionMs, 30000);
+  assert.equal(agent.memoryEngine.llm.request.model, 'agent-model');
+  assert.notStrictEqual(agent.memoryEngine.llm, agent.openAIClient);
+  assert.notStrictEqual(agent.memoryEngine.llm, otherAgent.memoryEngine.llm);
+
+  const extraction = Promise.withResolvers();
+  const generateFact = t.mock.method(agent.memoryEngine.llm, 'generate', async ({ messages }) =>
+  {
+    const { event } = JSON.parse(messages[1].content);
+    return event.type === 'input_message' ? extraction.promise : { assistant_text: '{"fact":null}' };
+  });
+  t.mock.method(eventManager, 'resolveStream', async () => ({ uuid: 'stream-uuid' }));
+  const saved = [];
+  t.mock.method(AgentEvent.prototype, 'save', async function ()
+  {
+    this.sequence = String(saved.length + 1);
+    saved.push({ type: this.type, data: this.data });
+  });
+  const priorMessage = { type: 'input_message', senderId: 'bruno', senderName: 'Bruno', data: 'Earlier request' };
+  const getEvents = t.mock.method(eventManager, 'getEvents', async (channel) => channel === 'matrix' ? [priorMessage] : []);
+  t.after(() => agent.memoryEngine.stop());
+  agent.memoryEngine.start();
+
+  await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'first', senderId: 'bruno', senderName: 'Bruno', data: 'Research' });
+  await eventManager.push({ type: 'output_message', source: 'webchat', streamId: 'second', data: 'Acknowledged' });
+  await eventManager.push({ type: 'tool_result', source: 'matrix', streamId: 'first', data: { name: 'test', result: 'ignored' } });
+  assert.equal(generateFact.mock.callCount(), 1);
+  extraction.resolve({ assistant_text: JSON.stringify({ fact: 'Bruno requested research.' }) });
+  await setImmediate();
+  assert.deepEqual(getEvents.mock.calls.map(({ arguments: args }) => args), [
+    ['matrix', 'first', { activeOnly: false, limit: 10, beforeSequence: '1', types: ['input_message', 'output_message'] }],
+    ['webchat', 'second', { activeOnly: false, limit: 10, beforeSequence: '2', types: ['input_message', 'output_message'] }],
+  ]);
+  const memoryRequests = generateFact.mock.calls.map(({ arguments: [request] }) => JSON.parse(request.messages[1].content));
+  assert.deepEqual(memoryRequests.map(({ recentEvents }) => recentEvents.map(({ content }) => content)), [['Earlier request'], []]);
+  assert.deepEqual(generateFact.mock.calls.map(({ arguments: [request] }) =>
+  {
+    const { type, channel, stream, author, content } = JSON.parse(request.messages[1].content).event;
+    return { type, channel, stream, author, content };
+  }), [
+    { type: 'input_message', channel: 'matrix', stream: 'first', author: { id: 'bruno', name: 'Bruno' }, content: 'Research' },
+    { type: 'output_message', channel: 'webchat', stream: 'second', author: { name: 'Smith' }, content: 'Acknowledged' },
+  ]);
+
+  const history = [{ role: 'user', content: 'History' }];
+  t.mock.method(agent, 'buildStreamEventsPrompt', async () => history);
+  t.mock.method(agent, 'buildEndContextPrompt', (channel, streamId) => `Prompt reminder for ${channel}/${streamId}`);
+  const first = await agent.getContext('first');
+  const second = await agent.getContext('second');
+  assert.deepEqual(first.userPrompt.at(-2), second.userPrompt.at(-2));
+  assert.equal(first.userPrompt.at(-2).role, 'user');
+  assert.match(first.userPrompt.at(-2).content, /^<memory>\s*<short_term>[\s\S]*Bruno requested research\.[\s\S]*<\/memory>$/);
+  assert.deepEqual(first.userPrompt.at(-1), { role: 'user', content: 'Prompt reminder for matrix/first' });
+  assert.deepEqual(second.userPrompt.at(-1), { role: 'user', content: 'Prompt reminder for webchat/second' });
+  assert.deepEqual((await otherAgent.getContext('second', [], webchat)).userPrompt.slice(0, -1), []);
+  assert.deepEqual((await new Agent().getContext('second', history, webchat)).userPrompt.slice(0, -1), history);
+
+  t.mock.method(eventManager, 'getLastEvents', async () => [{ type: 'input_message' }]);
+  await eventManager.compressStream('matrix', 'first', 100000, ({ userPrompt }) =>
+  {
+    assert.deepEqual(userPrompt, [...history, first.userPrompt.at(-1)]);
+    return { input: userPrompt };
+  });
+
+  const generateMain = t.mock.method(agent.openAIClient, 'generate', async ({ input }) =>
+  {
+    assert.deepEqual(input, first.userPrompt);
+    return { choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }] };
+  });
+  t.mock.method(matrix, 'pushEvent', async () => {});
+  await agent.runTask({ agentInput: matrix, streamId: 'first' });
+  assert.equal(generateMain.mock.callCount(), 1);
+  assert.deepEqual(saved.map(({ type }) => type), ['input_message', 'output_message', 'tool_result']);
+  assert.doesNotMatch(JSON.stringify(saved), /<memory>/);
+  assert.equal(generateFact.mock.callCount(), 2);
+});

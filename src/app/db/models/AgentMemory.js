@@ -13,7 +13,7 @@ import { AgentMemoryFile } from './AgentMemoryFile.js';
 
 export class AgentMemory extends CoreAgentMemory
 {
-	async saveReplacing(replaceMemoryUids = [], currentStreamUuid = null, files = [])
+	async saveReplacing(replaceMemoryUids = [], files = [])
 	{
 		const connector = DbManager.getConnector(this._databaseName, this._connectionUid);
 		const replacements = new AgentMemory(this._connectionUid);
@@ -32,11 +32,9 @@ export class AgentMemory extends CoreAgentMemory
 
 				while (await replacements.next())
 				{
-					const accessibleStream = replacements.streamUuid === null || replacements.streamUuid === currentStreamUuid;
-
-					if (replacements.agentUuid !== this.agentUuid || !accessibleStream)
+					if (replacements.agentUuid !== this.agentUuid)
 					{
-						throw new Error('Every replaced memory must be accessible to the current agent and stream.');
+						throw new Error('Every replaced memory must be accessible to the current agent.');
 					}
 
 					foundMemoryUids.add(replacements.uuid);
@@ -44,7 +42,7 @@ export class AgentMemory extends CoreAgentMemory
 
 				if (foundMemoryUids.size !== replaceMemoryUids.length)
 				{
-					throw new Error('Every replaced memory must exist and be accessible to the current agent and stream.');
+					throw new Error('Every replaced memory must exist and be accessible to the current agent.');
 				}
 			}
 

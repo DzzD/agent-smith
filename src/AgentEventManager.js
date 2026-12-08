@@ -179,6 +179,27 @@ export class AgentEventManager
     pushedEvent.createdAt = dbEvent.createdAt;
     pushedEvent.sequence = dbEvent.sequence == null ? null : String(dbEvent.sequence);
 
+    if (this.agent.memoryEngine && (type === 'input_message' || type === 'output_message'))
+    {
+      const projectMessage = (message) => ({
+        type: message.type,
+        datetime: message.createdAt,
+        channel: channelUid,
+        stream: streamId,
+        author: { id: message.senderId, name: message.senderName ?? (message.type === 'output_message' ? this.agent.name : undefined) },
+        origin: message.metadata?.origin,
+        content: message.data,
+      });
+      const beforeSequence = pushedEvent.sequence;
+      this.agent.memoryEngine.injectEvent(projectMessage(pushedEvent), async (limit) =>
+      {
+        const history = await this.getEvents(channelUid, streamId, {
+          activeOnly: false, limit, beforeSequence, types: ['input_message', 'output_message'],
+        });
+        return history.map(projectMessage);
+      });
+    }
+
     return pushedEvent;
   }
 
@@ -207,7 +228,7 @@ export class AgentEventManager
     return await this.getEvents(channelUid, streamId, { activeOnly: true, limit });
   }
 
-  async getEvents(channelUid, streamId, { activeOnly = true, limit = null, eventId = null } = {})
+  async getEvents(channelUid, streamId, { activeOnly = true, limit = null, eventId = null, beforeSequence = null, types = null } = {})
   {
     const stream = await this.resolveStream(channelUid, streamId, { create: false });
 
@@ -223,6 +244,16 @@ export class AgentEventManager
     {
       where += ' AND "uuid" = $2';
       params.push(eventId);
+    }
+    if (beforeSequence !== null)
+    {
+      params.push(beforeSequence);
+      where += ` AND "sequence" < $${params.length}`;
+    }
+    if (types !== null)
+    {
+      params.push(types);
+      where += ` AND "type" = ANY($${params.length})`;
     }
     const events = [];
 
@@ -809,6 +840,11 @@ export class AgentEventManager
   async #getContextCharSize(streamId, events = null, agentInput = null, buildOptions)
   {
     const context = await this.agent.getContext(streamId, events ? this.buildEventsPrompt(events) : null, agentInput);
+    if (context.memoryChars)
+    {
+      context.userPrompt = [...context.userPrompt.slice(0, -2), context.userPrompt.at(-1)];
+    }
+
     const options = buildOptions ? buildOptions(context) : {
       instructions: context.systemPrompt,
       input: context.userPrompt,

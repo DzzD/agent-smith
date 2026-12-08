@@ -13,8 +13,7 @@ export class DbQueryAgentMemories extends DbQueryObject
         SELECT uuid, agent_uuid, stream_uuid, key, value, embedding_model, created_at, updated_at, key_embedding, value_embedding
         FROM memory
         WHERE agent_uuid = $2
-          AND embedding_model = $4
-          AND (stream_uuid IS NULL OR stream_uuid = $3)
+          AND embedding_model = $3
       )
       SELECT
         jsonb_build_object(

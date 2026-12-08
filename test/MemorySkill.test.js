@@ -126,7 +126,7 @@ async function findMemory(memoryUid)
   }
 }
 
-test('MemorySkill handles global and stream scopes with strict ownership', async () =>
+test('MemorySkill shares memories across streams while enforcing agent ownership', async () =>
 {
   configureDatabase();
   await deleteTestAgent('memory-test-agent');
@@ -174,8 +174,8 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   input.addStream('memory-stream-b');
   const contextA = { agentInput: input, streamId: 'memory-stream-a' };
   const contextB = { agentInput: input, streamId: 'memory-stream-b' };
-  await agent.eventManager.resolveStream(input.source, contextA.streamId);
-  await agent.eventManager.resolveStream(input.source, contextB.streamId);
+  const streamA = await agent.eventManager.resolveStream(input.source, contextA.streamId);
+  const streamB = await agent.eventManager.resolveStream(input.source, contextB.streamId);
   await tempFiles.temp_file_create({
     tempFileName: 'memory/source.txt',
     mimeType: 'text/plain',
@@ -186,23 +186,28 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   const keyRanked = await skill.memory_memorize({
     key: 'key-first',
     value: 'value-opposite',
-    scope: 'global',
     tempFileNames: ['memory/source.txt'],
   }, contextA);
-  const valueRanked = await skill.memory_memorize({ key: 'key-orthogonal', value: 'value-first', scope: 'stream' }, contextA);
+  const valueRanked = new AgentMemory();
+  valueRanked.agentUuid = agent.eventManager.agentUuid;
+  valueRanked.streamUuid = null;
+  valueRanked.key = 'key-orthogonal';
+  valueRanked.value = 'value-first';
+  valueRanked.keyEmbedding = JSON.stringify(embeddings.get(valueRanked.key));
+  valueRanked.valueEmbedding = JSON.stringify(embeddings.get(valueRanked.value));
+  valueRanked.embeddingModel = 'memory-model';
+  await valueRanked.save(true);
   assert.match(keyRanked.memoryUid, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(Object.keys(keyRanked), ['memoryUid', 'files']);
-  assert.deepEqual(Object.keys(valueRanked), ['memoryUid', 'files']);
   assert.equal(keyRanked.files.length, 1);
   assert.equal(keyRanked.files[0].name, 'memory/source.txt');
   assert.equal(keyRanked.files[0].size, 21);
   const persisted = await findMemory(keyRanked.memoryUid);
   assert.equal(persisted.agentUuid, agent.eventManager.agentUuid);
-  assert.equal(persisted.streamUuid, null);
+  assert.equal(persisted.streamUuid, streamA.uuid);
   assert.equal(persisted.embeddingModel, 'memory-model');
   persisted.close();
 
-  const streamA = await agent.eventManager.resolveStream(input.source, contextA.streamId, { create: false });
   const incompatible = new AgentMemory();
   incompatible.agentUuid = agent.eventManager.agentUuid;
   incompatible.streamUuid = streamA.uuid;
@@ -213,7 +218,7 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   incompatible.embeddingModel = 'other-model';
   await incompatible.save(true);
 
-  const otherStreamMemory = await skill.memory_memorize({ key: 'foreign-key', value: 'foreign-value', scope: 'stream' }, contextB);
+  const otherStreamMemory = await skill.memory_memorize({ key: 'foreign-key', value: 'foreign-value' }, contextB);
   const otherAgentMemory = new AgentMemory();
   otherAgentMemory.agentUuid = otherAgent.uuid;
   otherAgentMemory.streamUuid = null;
@@ -225,19 +230,18 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   await otherAgentMemory.save(true);
 
   const callCountBeforeSearch = embeddingCalls.length;
-  const results = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
+  const results = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextB);
   assert.equal(embeddingCalls.length, callCountBeforeSearch + 1);
   assert.deepEqual(embeddingCalls.at(-1).texts, ['query-first']);
-  assert.deepEqual(results.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid, valueRanked.memoryUid]);
+  assert.deepEqual(results.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid, valueRanked.uuid, otherStreamMemory.memoryUid]);
   assert.equal(results[0].keySimilarity, 1);
   assert.equal(results[0].score, 1);
   assert.equal(results[1].keySimilarity, 0);
   assert.equal(results[1].valueSimilarity, 1);
   assert.equal(results[1].score, 0.85);
-  assert.deepEqual(results.map(({ scope }) => scope), ['global', 'stream']);
+  assert.deepEqual(results.map(({ streamUuid }) => streamUuid), [streamA.uuid, null, streamB.uuid]);
   assert.equal(results[0].files[0].memoryFileUid, keyRanked.files[0].memoryFileUid);
   assert.ok(results.every(({ embeddingModel }) => embeddingModel === 'memory-model'));
-  assert.ok(results.every(({ memoryUid }) => memoryUid !== otherStreamMemory.memoryUid));
   assert.ok(results.every(({ memoryUid }) => memoryUid !== otherAgentMemory.uuid));
   skill.minimumScore = 0.9;
   const thresholdResults = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
@@ -249,34 +253,33 @@ test('MemorySkill handles global and stream scopes with strict ownership', async
   assert.deepEqual(limitedResults.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid]);
   agent.inlineToolMaxSize = originalInlineToolMaxSize;
 
-  const downloaded = await skill.memory_file_download({ memoryFileUid: keyRanked.files[0].memoryFileUid }, contextA);
+  const downloaded = await skill.memory_file_download({ memoryFileUid: keyRanked.files[0].memoryFileUid }, contextB);
   assert.equal(downloaded.success, true);
   assert.equal(downloaded.tempFileName, `memory/${keyRanked.memoryUid}/${keyRanked.files[0].memoryFileUid}/memory/source.txt`);
-  assert.equal(await tempFiles.temp_file_read({ tempFileName: downloaded.tempFileName }, contextA), 'persistent attachment');
-  await tempFiles.temp_file_remove({ tempFileName: downloaded.tempFileName }, contextA);
+  assert.equal(await tempFiles.temp_file_read({ tempFileName: downloaded.tempFileName }, contextB), 'persistent attachment');
+  await tempFiles.temp_file_remove({ tempFileName: downloaded.tempFileName }, contextB);
   await tempFiles.temp_file_remove({ tempFileName: 'memory/source.txt' }, contextA);
 
-  const oldOne = await skill.memory_memorize({ key: 'old-one-key', value: 'old-one-value', scope: 'global' }, contextA);
-  const oldTwo = await skill.memory_memorize({ key: 'old-two-key', value: 'old-two-value', scope: 'stream' }, contextA);
+  const oldOne = await skill.memory_memorize({ key: 'old-one-key', value: 'old-one-value' }, contextA);
+  const oldTwo = await skill.memory_memorize({ key: 'old-two-key', value: 'old-two-value' }, contextA);
   const replacement = await skill.memory_memorize({
     key: 'new-key',
     value: 'new-value',
-    scope: 'global',
     replaceMemoryUids: [oldOne.memoryUid, oldTwo.memoryUid],
-  }, contextA);
+  }, contextB);
   assert.equal(await findMemory(oldOne.memoryUid), null);
   assert.equal(await findMemory(oldTwo.memoryUid), null);
   const persistedReplacement = await findMemory(replacement.memoryUid);
+  assert.equal(persistedReplacement.streamUuid, streamB.uuid);
   assert.equal(persistedReplacement.embeddingModel, 'memory-model');
   persistedReplacement.close();
 
   await assert.rejects(skill.memory_memorize({
     key: 'rejected-key',
     value: 'rejected-value',
-    scope: 'stream',
-    replaceMemoryUids: [otherStreamMemory.memoryUid],
-  }, contextA), /accessible to the current agent and stream/);
-  const foreignPersisted = await findMemory(otherStreamMemory.memoryUid);
+    replaceMemoryUids: [otherStreamMemory.memoryUid, otherAgentMemory.uuid],
+  }, contextA), /accessible to the current agent/);
+  const foreignPersisted = await findMemory(otherAgentMemory.uuid);
   assert.ok(foreignPersisted);
   foreignPersisted.close();
 

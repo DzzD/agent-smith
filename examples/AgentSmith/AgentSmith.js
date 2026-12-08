@@ -74,7 +74,7 @@ export class AgentSmith extends Agent
   {
     return `
       <agent_profile>
-        You are Agent Smith, an event-driven AI assistant for the Laboratoire Numérique.
+        You are Agent Smith, an event-driven AI assistant for a small team.
         You behave like a real human teammate working with a small laboratory team.
 
         Context:
@@ -116,6 +116,8 @@ export class AgentSmith extends Agent
       readingToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_READING_TOOL_MAX_SIZE),
       inlineToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_INLINE_TOOL_MAX_SIZE),
       eventMaxSize: AgentSmith.#readSizeSetting(env.AGENT_EVENT_MAX_SIZE),
+      memoryMaxRetentionMs: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_RETENTION_MS),
+      memoryMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_TOKENS),
       httpHost: env.AGENT_HTTP_HOST || undefined,
       httpPort: env.AGENT_HTTP_PORT ? Number(env.AGENT_HTTP_PORT) : undefined,
     });
@@ -289,6 +291,16 @@ export class AgentSmith extends Agent
     });
 
     this.registerSkill(openAIClientSkill, { loadOnDemand: true });
+  }
+
+  createMemoryEngine()
+  {
+    const engine = super.createMemoryEngine();
+    const env = process.env;
+    engine.llm.url = env.AGENT_MEMORY_OPENAI_URL || engine.llm.url;
+    engine.llm.apiKey = env.AGENT_MEMORY_OPENAI_KEY || engine.llm.apiKey;
+    engine.llm.request.model = env.AGENT_MEMORY_OPENAI_MODEL || engine.llm.request.model;
+    return engine;
   }
 
   async start()

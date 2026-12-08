@@ -278,6 +278,10 @@ test('persists events and temp files through AppCore', async () =>
   await agent.eventManager.compressStream('webchat', compressionStreamId, 1);
   const fullyCompressedEvents = await agent.eventManager.getEvents('webchat', compressionStreamId);
   assert.deepEqual(fullyCompressedEvents, []);
+  const recentMessages = await agent.eventManager.getEvents('webchat', compressionStreamId, {
+    activeOnly: false, beforeSequence: newMessage.sequence, types: ['input_message', 'output_message'], limit: 10,
+  });
+  assert.deepEqual(recentMessages.map(({ data }) => data), ['old message']);
   const completeCompressionHistory = await agent.eventManager.getEvents('webchat', compressionStreamId, { activeOnly: false });
   assert.equal(completeCompressionHistory.length, 4);
 });

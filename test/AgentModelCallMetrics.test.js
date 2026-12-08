@@ -77,17 +77,20 @@ test('compresses the complete request, including its closing instruction, before
 {
   const agent = new Agent({ maxContextSize: 100, inlineToolMaxSize: 1_000 });
   const agentInput = { source: 'test', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent: async () => {} };
-  const context = content => ({ systemPrompt: 'system', userPrompt: [{ role: 'user', content }], loadedSkillNames: new Set() });
+  const context = content => ({
+    systemPrompt: 'system',
+    userPrompt: [{ role: 'user', content }, { role: 'user', content: 'closing instruction' }],
+    loadedSkillNames: new Set(),
+  });
   const original = context('a'.repeat(90));
   const compressed = context('b'.repeat(60));
   let current = original;
   t.mock.method(agent, 'getContext', async () => current);
-  t.mock.method(agent, 'buildEndContextPrompt', () => 'closing instruction');
   let measured;
   const generate = t.mock.fn(async (options) =>
   {
     assert.equal(options, measured);
-    assert.deepEqual(options.input, [...compressed.userPrompt, { role: 'user', content: 'closing instruction' }]);
+    assert.deepEqual(options.input, compressed.userPrompt);
     return { choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }] };
   });
   agent.openAIClient = {
@@ -108,6 +111,28 @@ test('compresses the complete request, including its closing instruction, before
   agent.eventManager = { compressStream: compress };
   await agent.runTask({ agentInput, streamId: 'room' });
   assert.equal(compress.mock.callCount(), 1);
+  assert.equal(generate.mock.callCount(), 1);
+});
+
+test('does not treat a refreshed closing instruction as conversation progress', async (t) =>
+{
+  const agent = new Agent();
+  const agentInput = { source: 'test', startSubTask: async () => {}, endSubTask: async () => {} };
+  let iteration = 0;
+  t.mock.method(agent, 'getContext', async () => ({
+    systemPrompt: 'system',
+    userPrompt: [{ role: 'user', content: 'request' }, { role: 'user', content: `closing instruction ${++iteration}` }],
+    loadedSkillNames: new Set(),
+  }));
+  t.mock.method(agent, 'onNoToolCallError', async () => {});
+  agent.openAIClient = agent.createOpenAIClient();
+  const generate = t.mock.method(agent.openAIClient, 'generate', async () =>
+  {
+    assert.equal(iteration, 1);
+    return { choices: [] };
+  });
+
+  await assert.rejects(agent.runTask({ agentInput, streamId: 'room' }), /Context did not change between iterations/);
   assert.equal(generate.mock.callCount(), 1);
 });
 

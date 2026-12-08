@@ -8,3 +8,4 @@ export { AgentEventManager } from './AgentEventManager.js';
 export { AgentInput } from './AgentInput.js';
 export { AgentSkill } from './AgentSkill.js';
 export { AgentUtils } from './AgentUtils.js';
+export { MemoryEngine } from './MemoryEngine.js';

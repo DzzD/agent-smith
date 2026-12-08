@@ -636,7 +636,7 @@ export class AgentUtils
   static defaultMaxContextSize = 128 * 1024;
   static contextSizeConversion = 3.6;
 
-  static resolveSizeLimit(value, maxContextSize, name)
+  static resolveSizeLimit(value, maxContextSize, name, unitsPerToken = AgentUtils.contextSizeConversion)
   {
     const percent = typeof value === 'string' && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(value);
     if (percent)
@@ -644,7 +644,7 @@ export class AgentUtils
       const ratio = Number(value.slice(0, -1)) / 100;
       if (ratio > 0 && ratio <= 1)
       {
-        return Math.max(1, Math.floor(maxContextSize * ratio * AgentUtils.contextSizeConversion));
+        return Math.max(1, Math.floor(maxContextSize * ratio * unitsPerToken));
       }
     }
     else if (Number.isSafeInteger(value) && value > 0)

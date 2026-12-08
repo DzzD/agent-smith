@@ -60,6 +60,16 @@ DOM and temporary-file reads fit both the reading and event limits and keep thei
 
 The agent estimates the complete model input, including the tool declarations and closing instruction. Compression starts above 95% of the window, targets 75%, and respects a generation reserve of at least 5% (or the configured output token limit, if larger). The final request is measured again after compression and is not sent if it still exceeds the estimated input budget.
 
+## Automatic short-term memory
+
+Agent creates a short-term memory engine at startup by default. Its separate chat completion client inherits the agent's URL, API key and model. Subclasses can override `createMemoryEngine()` to customize it, or return `null` to disable it.
+
+The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for the limits. Its factory reads the optional `AGENT_MEMORY_OPENAI_URL`, `AGENT_MEMORY_OPENAI_KEY` and `AGENT_MEMORY_OPENAI_MODEL` overrides. None are required.
+
+The memory engine processes incoming and outgoing messages in order without blocking the main agent. The agent supplies up to 10 preceding messages from the same stream; the memory model uses them only to interpret the current event. A custom engine can set `maxRecentEvents` and `maxRecentTokens` (defaults to the fact budget). The oldest preceding messages are dropped first to fit the context budget.
+
+Facts live in RAM, are shared across streams of the same agent, and are not written to stream history. They expire during event processing after `memoryMaxRetentionMs` (default 7 days). `memoryMaxTokens` accepts a positive integer or a percentage of the main model context window (default `5%`). Token estimates use the main chat client's current `averageCharsPerToken`. When the fact budget is exceeded, the oldest facts are removed first. No maintenance or model calls run while the queue is empty.
+
 ## On-demand skills
 
 Register a skill with `agent.registerSkill(skill, { loadOnDemand: true })` to keep it out of the initial system prompt and tool list. The catalogue searches skill names, descriptions and statically available tool metadata. Use a description with specific keywords, such as `extract text from a PDF`.
