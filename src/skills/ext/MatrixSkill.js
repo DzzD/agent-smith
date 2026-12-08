@@ -200,8 +200,8 @@ export class MatrixSkill extends AgentSkill
     - To mention a user, include an HTML link using matrix.to and the Matrix user id: <a href="https://matrix.to/#/@user:server.tld">Display Name</a>.
     - You can mention multiple users at different places in the same message by adding multiple links.
     - To mention the whole room, include @room in plain text in the message body.
-    - The current stream users are provided in XML under <current_stream><stream_users><user name="..." id="..."></user></stream_users>.
-    - Pick the user id from stream_users and build the mention link with that exact id.
+    - Use the exact member id from <current_stream_members> in the mention link.
+    - If a member is not listed, use matrix_list_stream_users to look up their Matrix user id.
     - Emojis are allowed in message content.
     - Use send_matrix_message when the emoji is part of a textual message (for example: "Merci 🙏").
     - Use send_matrix_reaction when the emoji should be attached as a reaction to a target message.

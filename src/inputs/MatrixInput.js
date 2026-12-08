@@ -39,21 +39,8 @@ export class MatrixInput extends AgentInput
 
   async getStreamUsers(streamId)
   {
-    const users = await this.matrixClient.listRoomUsers(streamId);
-
-    return users.reduce((acc, user) =>
-    {
-      const userId = typeof user?.userId === 'string' ? user.userId.trim() : '';
-      const userName = typeof user?.name === 'string' ? user.name.trim() : '';
-
-      if (!userId || !userName)
-      {
-        return acc;
-      }
-
-      acc[userName] = userId;
-      return acc;
-    }, {});
+    const [users, ownUserId] = await Promise.all([this.matrixClient.listRoomUsers(streamId), this.matrixClient.getUserId()]);
+    return users.filter(({ userId }) => userId !== ownUserId);
   }
 
   async onMessage(message)

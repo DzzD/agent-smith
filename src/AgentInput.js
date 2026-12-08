@@ -169,7 +169,7 @@ export class AgentInput
 
   async getStreamUsers(streamId)
   {
-    return {};
+    return null;
   }
 
 }

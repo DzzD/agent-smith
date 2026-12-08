@@ -165,7 +165,7 @@ test('Agent can opt out of automatic memory through its factory', async (t) =>
   assert.match(userPrompt[0].content, /<runtime_protocol>/);
 });
 
-test('Agent observes saved messages and injects shared memory before the reminder, outside compression history', async (t) =>
+test('Agent includes current members and shared memory in the request budget without persisting them', async (t) =>
 {
   const agent = new Agent({ name: 'Smith', openAIModel: 'agent-model', maxContextSize: 20000, memoryMaxTokens: '5%' });
   const otherAgent = new Agent({ memoryMaxTokens: 300, memoryMaxRetentionMs: 30000 });
@@ -225,10 +225,15 @@ test('Agent observes saved messages and injects shared memory before the reminde
   ]);
 
   const history = [{ role: 'user', content: 'History' }];
+  t.mock.method(matrix, 'getStreamUsers', async () => [{ userId: 'bruno', name: 'Bruno' }]);
   t.mock.method(agent, 'buildStreamEventsPrompt', async () => history);
   t.mock.method(agent, 'buildEndContextPrompt', (channel, streamId) => `Prompt reminder for ${channel}/${streamId}`);
   const first = await agent.getContext('first');
   const second = await agent.getContext('second');
+  assert.deepEqual(first.userPrompt.at(-3), {
+    role: 'user', content: '<current_stream_members count="1" truncated="false">\n  <member id="bruno" name="Bruno"/>\n</current_stream_members>',
+  });
+  assert.deepEqual(second.userPrompt.slice(0, -2), history);
   assert.deepEqual(first.userPrompt.at(-2), second.userPrompt.at(-2));
   assert.equal(first.userPrompt.at(-2).role, 'user');
   assert.match(first.userPrompt.at(-2).content, /^<memory>\s*<short_term>[\s\S]*Bruno requested research\.[\s\S]*<\/memory>$/);
@@ -240,7 +245,7 @@ test('Agent observes saved messages and injects shared memory before the reminde
   t.mock.method(eventManager, 'getLastEvents', async () => [{ type: 'input_message' }]);
   await eventManager.compressStream('matrix', 'first', 100000, ({ userPrompt }) =>
   {
-    assert.deepEqual(userPrompt, [...history, first.userPrompt.at(-1)]);
+    assert.deepEqual(userPrompt, first.userPrompt);
     return { input: userPrompt };
   });
 
@@ -253,6 +258,7 @@ test('Agent observes saved messages and injects shared memory before the reminde
   await agent.runTask({ agentInput: matrix, streamId: 'first' });
   assert.equal(generateMain.mock.callCount(), 1);
   assert.deepEqual(saved.map(({ type }) => type), ['input_message', 'output_message', 'tool_result']);
-  assert.doesNotMatch(JSON.stringify(saved), /<memory>/);
+  assert.doesNotMatch(JSON.stringify(saved), /<memory>|<current_stream_members/);
+  assert.doesNotMatch(JSON.stringify(memoryRequests), /<current_stream_members/);
   assert.equal(generateFact.mock.callCount(), 2);
 });

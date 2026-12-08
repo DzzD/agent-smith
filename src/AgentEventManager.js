@@ -840,11 +840,6 @@ export class AgentEventManager
   async #getContextCharSize(streamId, events = null, agentInput = null, buildOptions)
   {
     const context = await this.agent.getContext(streamId, events ? this.buildEventsPrompt(events) : null, agentInput);
-    if (context.memoryChars)
-    {
-      context.userPrompt = [...context.userPrompt.slice(0, -2), context.userPrompt.at(-1)];
-    }
-
     const options = buildOptions ? buildOptions(context) : {
       instructions: context.systemPrompt,
       input: context.userPrompt,

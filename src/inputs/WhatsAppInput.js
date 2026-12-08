@@ -27,6 +27,11 @@ export class WhatsAppInput extends AgentInput
     await this.whatsAppClient.start();
   }
 
+  async getStreamUsers(streamId)
+  {
+    return [{ userId: streamId }];
+  }
+
   async onMessage(message)
   {
     console.dir(message);

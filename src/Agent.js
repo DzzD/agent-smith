@@ -224,6 +224,10 @@ export class Agent
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
   - Use <current_datetime> at the end of the context for the current time and relative dates, not conversation timestamps.
+  - <current_stream_members> describes the participants in the current conversation, excluding you. Use its count to distinguish direct and group conversations.
+  - With one interlocutor, messages are generally addressed to you. In a group, they may be addressed to other participants.
+  - In groups, avoid unnecessary interventions. Participate when explicitly addressed or when your contribution is genuinely relevant.
+  - If <current_stream_members> is truncated, do not assume an unlisted person is absent.
   - Use the current channel by default for user-facing replies. If asked to deliver elsewhere, use that channel's tool and explicit stream ID.
   - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the normal response rules.
   - For a scheduled calendar wake-up, use the destination in <calendar_execution> even though the current stream is calendar.
@@ -706,8 +710,7 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
       if (inputBudget > 0 && contextSize > inputBudget)
       {
         const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
-        const memoryChars = context.memoryChars ?? 0;
-        await this.eventManager.compressStream(agentInput.source, streamId, Math.max(0, targetContextChars - memoryChars), buildOptions);
+        await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
         context = await this.getContext(streamId, null, agentInput);
         options = buildOptions(context);
         contextSize = this.openAIClient.getContextTokenSize(options);
@@ -734,7 +737,8 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
       }
 
       taskState.loadedSkillNames = context.loadedSkillNames;
-      const contextSignature = AgentUtils.stableStringify({ ...context, userPrompt: context.userPrompt.slice(0, -1) });
+      const { systemPrompt, userPrompt, streamEventsPrompt: history = userPrompt.slice(0, -1), loadedSkillNames } = context;
+      const contextSignature = AgentUtils.stableStringify({ systemPrompt, userPrompt: history, loadedSkillNames });
       if (contextSignature === previousContextSignature)
       {
         throw new Error('Context did not change between iterations.');
@@ -1092,23 +1096,71 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
       .filter(Boolean)
       .join('\n\n');
 
-    const context = {
-      systemPrompt,
-      userPrompt: [...resolvedStreamEventsPrompt],
-      loadedSkillNames,
-    };
+    const userPrompt = [...resolvedStreamEventsPrompt];
+    const membersPrompt = await this.buildStreamMembersPrompt(input, streamId);
+    if (membersPrompt)
+    {
+      userPrompt.push({ role: 'user', content: membersPrompt });
+    }
 
     const memoryBlocks = this.memoryEngine?.getMemoryBlocks() ?? [];
     if (memoryBlocks.length > 0)
     {
-      const memoryMessage = { role: 'user', content: ['<memory>', ...memoryBlocks, '</memory>'].join('\n') };
-      context.userPrompt.push(memoryMessage);
-      context.memoryChars = JSON.stringify(memoryMessage).length + 1;
+      userPrompt.push({ role: 'user', content: ['<memory>', ...memoryBlocks, '</memory>'].join('\n') });
     }
 
     const runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId));
-    context.userPrompt.push({ role: 'user', content: runtimePrompt });
-    return context;
+    userPrompt.push({ role: 'user', content: runtimePrompt });
+
+    return {
+      systemPrompt,
+      userPrompt,
+      loadedSkillNames,
+      streamEventsPrompt: resolvedStreamEventsPrompt,
+    };
+  }
+
+  async buildStreamMembersPrompt(input, streamId)
+  {
+    if (streamId === Agent.GLOBAL_STREAM_ID || !input.getStreamUsers) return '';
+
+    let users;
+    try
+    {
+      users = await input.getStreamUsers(streamId);
+    }
+    catch (error)
+    {
+      console.warn(`[Agent] Could not list members for ${input.source}/${streamId}:`, error);
+      return '';
+    }
+    if (!Array.isArray(users)) return '';
+
+    const lastMessageTimes = new Map();
+    if (users.length > 1 && this.eventManager)
+    {
+      const events = await this.eventManager.getEvents(input.source, streamId, { activeOnly: false, types: ['input_message'] });
+      for (const { senderId, timestamp, createdAt } of events)
+      {
+        const time = new Date(timestamp ?? createdAt).getTime();
+        if (time > (lastMessageTimes.get(senderId) ?? -Infinity)) lastMessageTimes.set(senderId, time);
+      }
+    }
+
+    const members = users.map(({ userId, name }) => ({ id: userId, name: name || userId, time: lastMessageTimes.get(userId) }));
+    members.sort((left, right) =>
+    {
+      const byId = left.id < right.id ? -1 : Number(left.id > right.id);
+      if (left.time === undefined && right.time === undefined) return left.name.localeCompare(right.name, 'en') || byId;
+      return ((right.time ?? -Infinity) - (left.time ?? -Infinity)) || byId;
+    });
+
+    const limit = 10;
+    const remaining = members.length - limit;
+    const lines = members.slice(0, limit).map(({ id, name }) =>
+      `  <member id="${AgentUtils.escapeXmlAttribute(id)}" name="${AgentUtils.escapeXmlAttribute(name)}"/>`);
+    if (remaining > 0) lines.push(`  And ${remaining} more ${remaining === 1 ? 'member' : 'members'}.`);
+    return [`<current_stream_members count="${members.length}" truncated="${remaining > 0}">`, ...lines, '</current_stream_members>'].join('\n');
   }
 
   buildSkillsPrompt(streamId = undefined)

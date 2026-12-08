@@ -106,6 +106,66 @@ test('isolates equal stream ids across channels', async () =>
   assert.deepEqual(new Set(agent.processed), new Set(['matrix:same-id', 'webchat:same-id']));
 });
 
+test('sorts current stream members by last message, name and stable id before truncating', async (t) =>
+{
+  const agent = new Agent();
+  const matrix = new RuntimeTestInput('matrix');
+  const webchat = new RuntimeTestInput('webchat');
+  const members = [
+    { userId: 'z', name: 'Z last' }, { userId: 'a&"', name: 'A <&"' }, { userId: 'b', name: 'B' },
+    { userId: 'same-2', name: 'Same name' }, { userId: 'same-1', name: 'Same name' },
+    ...Array.from({ length: 10 }, (_, index) => ({ userId: `extra-${index}`, name: `X extra ${index}` })),
+  ];
+  t.mock.method(matrix, 'getStreamUsers', async () => members);
+  t.mock.method(webchat, 'getStreamUsers', async () => []);
+  agent.eventManager = {
+    async getEvents(channel, streamId, filters)
+    {
+      assert.equal(channel, 'matrix');
+      assert.equal(streamId, 'room');
+      assert.deepEqual(filters, { activeOnly: false, types: ['input_message'] });
+      return [
+        { senderId: 'z', timestamp: '2026-01-03T00:00:00Z' },
+        { senderId: 'b', createdAt: '2026-01-02T00:00:00Z' },
+        { senderId: 'z', timestamp: '2026-01-01T00:00:00Z' },
+        { senderId: 'a&"', timestamp: '2026-01-02T00:00:00Z' },
+        { senderId: 'departed', timestamp: '2026-01-04T00:00:00Z' },
+      ];
+    },
+  };
+
+  const { systemPrompt, userPrompt: [first] } = await agent.getContext('room', [], matrix);
+  assert.match(systemPrompt, /<current_stream_members> describes the participants/);
+  assert.equal(first.role, 'user');
+  assert.match(first.content, /^<current_stream_members count="15" truncated="true">/);
+  assert.deepEqual([...first.content.matchAll(/<member id="([^"]+)"/g)].map((match) => match[1]), [
+    'z', 'a&amp;&quot;', 'b', 'same-1', 'same-2', 'extra-0', 'extra-1', 'extra-2', 'extra-3', 'extra-4',
+  ]);
+  assert.match(first.content, /name="A &lt;&amp;&quot;"\/>/);
+  assert.match(first.content, /And 5 more members\.\n<\/current_stream_members>$/);
+  members.reverse();
+  assert.deepEqual((await agent.getContext('room', [], matrix)).userPrompt[0], first);
+  assert.match((await agent.getContext('room', [], webchat)).userPrompt[0].content, /count="0" truncated="false"/);
+});
+
+test('uses the agent subclass override to build the stream members prompt', async () =>
+{
+  const input = { source: 'matrix', buildStreamPrompt: () => '' };
+  const membersPrompt = '<current_stream_members count="0" truncated="false"></current_stream_members>';
+  class CustomAgent extends Agent
+  {
+    async buildStreamMembersPrompt(agentInput, streamId)
+    {
+      assert.equal(agentInput, input);
+      assert.equal(streamId, 'room');
+      return membersPrompt;
+    }
+  }
+
+  const { userPrompt: [members] } = await new CustomAgent().getContext('room', [], input);
+  assert.deepEqual(members, { role: 'user', content: membersPrompt });
+});
+
 test('ignores legacy private cross-stream instructions when building model context', () =>
 {
   const agent = new Agent();

@@ -31,6 +31,12 @@ export class WebChatInput extends AgentInput
     await this.webChatClient.start();
   }
 
+  async getStreamUsers(streamId)
+  {
+    const users = await this.webChatClient.listStreamUsers(streamId);
+    return users.filter(({ userId }) => userId !== this.webChatClient.userId);
+  }
+
   async onMessage(message)
   {
     const streamId = typeof message?.streamId === 'string' ? message.streamId.trim() : '';

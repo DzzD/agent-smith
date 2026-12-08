@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { MatrixInput } from '../src/inputs/MatrixInput.js';
+import { WebChatInput } from '../src/inputs/WebChatInput.js';
+import { WhatsAppInput } from '../src/inputs/WhatsAppInput.js';
 import { BrowserExtensionSkill } from '../src/skills/ext/BrowserExtensionSkill.js';
 import { MatrixSkill } from '../src/skills/ext/MatrixSkill.js';
 import { WebChatSkill } from '../src/skills/ext/WebChatSkill.js';
@@ -8,6 +11,23 @@ import { WebChatClient } from '../src/net/client/WebChatClient.js';
 import { MatrixClient } from '../src/net/client/MatrixClient.js';
 
 const users = [{ userId: 'member-id', name: 'Member without messages' }];
+
+test('stream inputs return participants without the current agent and preserve duplicate names', async () =>
+{
+  const peers = [{ userId: 'first', name: 'Camille' }, { userId: 'second', name: 'Camille' }];
+  const members = [{ userId: 'agent', name: 'Smith' }, ...peers];
+  const list = async (streamId) =>
+  {
+    assert.equal(streamId, 'room');
+    return members;
+  };
+  const matrix = new MatrixInput({ matrixClient: { listRoomUsers: list, getUserId: async () => 'agent' } });
+  const webchat = new WebChatInput({ webChatClient: { listStreamUsers: list, userId: 'agent' } });
+
+  assert.deepEqual(await matrix.getStreamUsers('room'), peers);
+  assert.deepEqual(await webchat.getStreamUsers('room'), peers);
+  assert.deepEqual(await new WhatsAppInput({}).getStreamUsers('direct'), [{ userId: 'direct' }]);
+});
 
 test('Matrix and browser extension delegate member listing to the transport for the requested stream', async () =>
 {
