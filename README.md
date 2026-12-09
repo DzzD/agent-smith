@@ -62,19 +62,21 @@ The agent estimates the complete model input, including the tool declarations an
 
 The volatile `<runtime_state>` block exposes the current time in the agent's time zone and the configured context limit. After a successful model call, it also includes the requested model, the model reported by the provider when available, the call duration, and input token usage for that stream's last successful call. The input total uses API usage when available and falls back to an estimate. System instructions (excluding skills), skill descriptions, tool schemas, messages, and the short-term memory block sent to the model are estimated separately as tokens and percentages of the configured limit. The runtime block is not stored in the conversation journal or short-term memory.
 
-## Automatic short-term memory
+## Automatic memory
 
-Agent creates a short-term memory engine at startup by default. Its separate chat completion client inherits the agent's URL, API key and model. Subclasses can override `createMemoryEngine()` to customize it, or return `null` to disable it.
+Agent creates a memory engine at startup by default. Its separate chat completion client inherits the agent's URL, API key and model. Subclasses can override `createMemoryEngine()` to customize it, or return `null` to disable it.
 
-The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for the limits. Its factory reads the optional `AGENT_MEMORY_OPENAI_URL`, `AGENT_MEMORY_OPENAI_KEY` and `AGENT_MEMORY_OPENAI_MODEL` overrides. None are required.
+The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for short-term limits, and `AGENT_MEDIUM_MEMORY_MAX_RETENTION_MS` and `AGENT_MEDIUM_MEMORY_MAX_TOKENS` for medium-term limits. Its factory reads the optional `AGENT_MEMORY_OPENAI_URL`, `AGENT_MEMORY_OPENAI_KEY` and `AGENT_MEMORY_OPENAI_MODEL` overrides. None are required.
 
 For a clean test run, use `AGENT_MEMORY_RESET_ON_START=1 npm start`. This permanently clears only the starting agent's persisted short-term memory. The conversation history is unchanged, and short-term memory starts collecting new facts immediately. Leave the flag unset for normal restarts.
 
 The memory engine processes incoming and outgoing messages in order without blocking the main agent. It uses up to 10 preceding messages from the same stream to interpret the current event. Local echoes received from WebChat and Matrix are persisted as inactive `output_message` events, so they remain available to memory after restart without entering the main conversation prompt or waking the agent. A custom engine can set `maxRecentEvents` and `maxRecentTokens` (defaults to the fact budget). The oldest preceding messages are dropped first to fit the context budget.
 
-Run `npm run db:update` before starting this version (schema 21). Short-term facts are shared across streams of the same agent, restored from `agent.short_memory` at startup, and never written to stream history. The memory worker saves the snapshot when facts change; prompt construction reads only the in-memory cache.
+Short- and medium-term facts are shared across streams of the same agent, restored from `agent.short_memory` (schema 21), and never written to stream history. Both levels use the same snapshot; existing short-term-only snapshots still load. Prompt construction reads the cached `<short_term>` and `<medium_term>` blocks.
 
-The retention and token limits apply on restoration and during event processing. `memoryMaxRetentionMs` defaults to 7 days. `memoryMaxTokens` accepts a positive integer or a percentage of the main model context window (default `5%`). Token estimates use the main chat client's current `averageCharsPerToken`. When the fact budget is exceeded, the oldest facts are removed first. After startup, no maintenance or model calls run while the queue is empty.
+The limits apply on restoration and during event processing. `memoryMaxRetentionMs` defaults to 7 days and `mediumMemoryMaxRetentionMs` to 30 days from promotion. `memoryMaxTokens` and `mediumMemoryMaxTokens` independently accept a positive integer or a percentage of the main model context window (both default to `5%`). Token estimates use the main chat client's current `averageCharsPerToken`. After startup, no maintenance runs while the queue is empty.
+
+The worker filters outgoing facts in batches, using separate prompts for promotion to medium-term and permanent memory. If a filter or write fails, outgoing facts remain in their snapshot for retry on the next event or restart; they are omitted from the prompt once outside the budget or retention window. Permanent promotions use the registered `MemorySkill` and appear in `memory_remember` alongside explicit memories. Without `MemorySkill`, selected permanent facts remain pending rather than being discarded.
 
 `MemorySkill` uses `AgentMemory` for voluntary long-term storage and vector search in the existing `memory` table. Future automatic medium-term memory can use the same model and table. Automatic acquisition and recall of durable memories are not enabled.
 

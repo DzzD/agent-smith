@@ -119,6 +119,8 @@ export class AgentSmith extends Agent
       eventMaxSize: AgentSmith.#readSizeSetting(env.AGENT_EVENT_MAX_SIZE),
       memoryMaxRetentionMs: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_RETENTION_MS),
       memoryMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_TOKENS),
+      mediumMemoryMaxRetentionMs: AgentSmith.#readSizeSetting(env.AGENT_MEDIUM_MEMORY_MAX_RETENTION_MS),
+      mediumMemoryMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEDIUM_MEMORY_MAX_TOKENS),
       httpHost: env.AGENT_HTTP_HOST || undefined,
       httpPort: env.AGENT_HTTP_PORT ? Number(env.AGENT_HTTP_PORT) : undefined,
     });

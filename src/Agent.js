@@ -70,6 +70,8 @@ export class Agent
     eventMaxSize = '15%',
     memoryMaxRetentionMs = 1000 * 3600 * 24 * 7, //default to seven days
     memoryMaxTokens = '5%',
+    mediumMemoryMaxRetentionMs = 30 * 86400000,
+    mediumMemoryMaxTokens = '5%',
     maxErrorsPerTool = 10,
     maxErrorsPerTask = 15,
     httpHost = '127.0.0.1',
@@ -109,6 +111,8 @@ export class Agent
     this.eventMaxSize = AgentUtils.resolveSizeLimit(eventMaxSize, this.maxContextSize, 'eventMaxSize');
     this.memoryMaxRetentionMs = memoryMaxRetentionMs;
     this.memoryMaxTokens = AgentUtils.resolveSizeLimit(memoryMaxTokens, this.maxContextSize, 'memoryMaxTokens', 1);
+    this.mediumMemoryMaxRetentionMs = mediumMemoryMaxRetentionMs;
+    this.mediumMemoryMaxTokens = AgentUtils.resolveSizeLimit(mediumMemoryMaxTokens, this.maxContextSize, 'mediumMemoryMaxTokens', 1);
     this.maxErrorsPerTool = maxErrorsPerTool;
     this.maxErrorsPerTask = maxErrorsPerTask;
     this.httpHost = httpHost;
@@ -578,6 +582,7 @@ ${triggerState}</runtime_protocol>
 
   createMemoryEngine()
   {
+    const memorySkill = this.skills.get('MemorySkill');
     return new MemoryEngine({
       agentUuid: this.eventManager?.agentUuid,
       llm: new OpenAIChatCompletion({
@@ -589,6 +594,9 @@ ${triggerState}</runtime_protocol>
       estimateTokens: (content) => this.openAIClient.getContextTokenSize({ input: [{ role: 'user', content }] }),
       maxRetentionMs: this.memoryMaxRetentionMs,
       maxTokens: this.memoryMaxTokens,
+      mediumMaxRetentionMs: this.mediumMemoryMaxRetentionMs,
+      mediumMaxTokens: this.mediumMemoryMaxTokens,
+      storeLongTermMemory: memorySkill && (fact => memorySkill.storeAutomaticMemory(fact)),
     });
   }
 

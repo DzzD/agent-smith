@@ -214,11 +214,6 @@ export class MemorySkill extends AgentSkill
       throw new Error('The current stream does not exist.');
     }
 
-    const response = await this.openAIClient.createEmbeddings({
-      input: [key, value],
-      model: this.embeddingModel,
-    });
-    const [keyEmbedding, valueEmbedding] = response.embeddings;
     const tempFileManager = this.agent.skills.get('TempFileManagerSkill');
     const files = [];
 
@@ -232,8 +227,37 @@ export class MemorySkill extends AgentSkill
       files.push(await tempFileManager._getFile(tempFileName, context.streamId, true, context));
     }
 
+    return await this.#storeMemory({ streamUuid: stream.uuid, key, value, replaceMemoryUids, files });
+  }
+
+  async storeAutomaticMemory({ xml, text, channel, stream })
+  {
+    const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+    const decode = value => value.replace(/&(amp|lt|gt|quot|apos);/g, (entity, name) => entities[name]);
+    const value = text ?? decode(xml.slice(xml.indexOf('>') + 1, -'</fact>'.length));
+    const existing = new AgentMemory();
+    try
+    {
+      await existing.search('"agent_uuid" = $1 AND "embedding_model" = $2 AND "value" = $3',
+        [this.agent.eventManager.agentUuid, this.embeddingModel, value], { limit: 1 });
+      if (await existing.next()) return;
+    }
+    finally
+    {
+      existing.close();
+    }
+
+    const origin = channel && stream ? await this.agent.eventManager.resolveStream(channel, stream, { create: false }) : null;
+    await this.#storeMemory({ streamUuid: origin?.uuid ?? null, key: value, value });
+  }
+
+  async #storeMemory({ streamUuid, key, value, replaceMemoryUids, files })
+  {
+    const { embeddings: [keyEmbedding, valueEmbedding] } = await this.openAIClient.createEmbeddings({
+      input: [key, value], model: this.embeddingModel,
+    });
     return await AgentMemory.store({
-      agentUuid: this.agent.eventManager.agentUuid, streamUuid: stream.uuid, key, value,
+      agentUuid: this.agent.eventManager.agentUuid, streamUuid, key, value,
       keyEmbedding, valueEmbedding, embeddingModel: this.embeddingModel, replaceMemoryUids, files,
     });
   }

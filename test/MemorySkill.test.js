@@ -156,6 +156,7 @@ test('MemorySkill shares memories across streams while enforcing agent ownership
     ['other-agent-value', vector(1)],
     ['rejected-key', vector(0.2, 0.8)],
     ['rejected-value', vector(0.1, 0.9)],
+    ['Prefers A & B', vector(1)],
   ]);
   const embeddingCalls = [];
 
@@ -282,6 +283,17 @@ test('MemorySkill shares memories across streams while enforcing agent ownership
   await rejectedMemories.search('"stream_uuid" = $1 AND "key" = $2', [streamA.uuid, 'rejected-key']);
   assert.equal(await rejectedMemories.next(), false);
   rejectedMemories.close();
+
+  const automatic = { xml: '  <fact>Prefers A &amp; B</fact>', channel: input.source, stream: contextA.streamId };
+  const beforePromotion = embeddingCalls.length;
+  await skill.storeAutomaticMemory(automatic);
+  await skill.storeAutomaticMemory({ ...automatic, text: 'Prefers A & B', stream: contextB.streamId });
+  assert.equal(embeddingCalls.length, beforePromotion + 1);
+  const promoted = (await skill.memory_remember({ query: 'query-first', limit: 10 }, contextB))
+    .filter(({ value }) => value === 'Prefers A & B');
+  assert.equal(promoted.length, 1);
+  assert.equal(promoted[0].key, 'Prefers A & B');
+  assert.equal(promoted[0].streamUuid, streamA.uuid);
 });
 
 test.after(async () =>
