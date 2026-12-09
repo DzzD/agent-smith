@@ -52,7 +52,10 @@ export class WebChatSkill extends AgentSkill
         type: 'function',
         name: 'send_webchat_message',
         allowRepeat: true,
-        description: 'Send a formatted message to a WebChat conversation. Use messageId to send as a reply. Optionally attach files.',
+        description: 'Send a message to a WebChat conversation. Use messageId to send as a reply. Optionally attach files. '
+          + 'Before every call, check the final message for Markdown formatting, even if it already contains HTML. '
+          + 'If you find Markdown headings, emphasis, lists, links, or code fences, rewrite them using HTML tags and check again before sending. '
+          + 'Send HTML directly, never wrapped in Markdown fences. Use format "html" for formatted messages, or "miniframe" for sandboxed HTML.',
         parameters: {
           type: 'object',
           properties: {
@@ -62,7 +65,7 @@ export class WebChatSkill extends AgentSkill
             },
             message: {
               type: 'string',
-              description: 'HTML or plain text message content.',
+              description: 'Raw HTML for html or miniframe; unformatted plain text for text. Do not use Markdown formatting in any mode.',
             },
             format: {
               type: 'string',
