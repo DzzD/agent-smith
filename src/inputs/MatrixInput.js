@@ -155,7 +155,7 @@ export class MatrixInput extends AgentInput
 
     if (origin?.source === this.source && origin.streamId === streamId)
     {
-      this.rememberOwnMessage(streamId, this.matrixClient.extractMessageBody(content) ?? body, timestamp, origin);
+      await this.rememberOwnMessage(streamId, this.matrixClient.extractMessageBody(content) ?? body, timestamp, origin);
       return;
     }
 

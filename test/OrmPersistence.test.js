@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentEventManager } from '../src/AgentEventManager.js';
+import { AgentInput } from '../src/AgentInput.js';
 import { DbManager } from '../src/app/db/DbManager.js';
 import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentStream } from '../src/app/db/models/AgentStream.js';
@@ -32,6 +33,13 @@ test('short memory survives an agent restart without changing other agent column
     assert.deepEqual(record.shortMemory, []);
     assert.deepEqual(otherRecord.shortMemory, []);
 
+    const eventManager = agent.createEventManager();
+    await eventManager.load();
+    await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'room', data: 'Earlier request' });
+    const recent = await eventManager.getMemoryHistory('matrix', 'room', 10, { beforeCreatedAt: 'infinity' });
+    assert.deepEqual(recent.map(({ content }) => content), ['Earlier request']);
+    assert.deepEqual(await eventManager.getMemoryHistory('matrix', 'room', 10, { beforeCreatedAt: '-infinity' }), []);
+
     await agent.start();
     const written = Promise.withResolvers();
     const saveShortMemory = AgentAgent.saveShortMemory;
@@ -51,7 +59,9 @@ test('short memory survives an agent restart without changing other agent column
       }
     });
     t.mock.method(agent.memoryEngine.llm, 'generate', async () => ({ assistant_text: '{"fact":"Persist this fact"}' }));
-    agent.memoryEngine.injectEvent({ channel: 'matrix', stream: 'room' });
+    const input = new AgentInput({ source: 'matrix' });
+    input.agent = agent;
+    await input.rememberOwnMessage('room', 'Local reply', '2026-12-09T04:31:14.852087+00:00', { source: 'matrix', streamId: 'room' });
     const snapshot = await written.promise;
     const blocks = agent.memoryEngine.getMemoryBlocks();
     await agent.stop();
@@ -72,6 +82,21 @@ test('short memory survives an agent restart without changing other agent column
     await restarted.start();
     assert.match(blocks[0], /channel="matrix" stream="room">Persist this fact/);
     assert.deepEqual(restarted.memoryEngine.getMemoryBlocks(), blocks);
+    const prompt = await restarted.eventManager.buildStreamEventsPrompt('matrix', 'room');
+    assert.match(JSON.stringify(prompt), /Earlier request/);
+    assert.doesNotMatch(JSON.stringify(prompt), /Local reply/);
+
+    const extracted = Promise.withResolvers();
+    t.mock.method(restarted.memoryEngine.llm, 'generate', async ({ messages }) =>
+    {
+      extracted.resolve({ ...JSON.parse(messages[1].content), ...JSON.parse(messages[2].content) });
+      return { assistant_text: '{"fact":null}' };
+    });
+    await restarted.eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'room', data: 'Next request' });
+    const { event, recentEvents } = await extracted.promise;
+    assert.equal(event.content, 'Next request');
+    assert.deepEqual(recentEvents.map(({ content }) => content), ['Earlier request', 'Local reply']);
+    assert.equal(recentEvents[1].datetime, '2026-12-09T04:31:14.852087+00:00');
   }
   finally
   {

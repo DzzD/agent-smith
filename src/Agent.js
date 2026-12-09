@@ -19,6 +19,9 @@ import { TriggerSkill } from './skills/ext/TriggerSkill.js';
 export class Agent
 {
   static GLOBAL_STREAM_ID = '__global__';
+  static VOLATILE_USER_MESSAGE_MARKER = 'This message is a system-generated volatile block.';
+
+  lastModelCallStats = new Map();
 
   static getModelCallMetrics(response)
   {
@@ -222,8 +225,12 @@ export class Agent
   - Never reply with assistant text.
   - Always call at least one tool.
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
+  - The application appends volatile blocks with the user role, each starting with: ${Agent.VOLATILE_USER_MESSAGE_MARKER}
+  - These blocks are rebuilt for each request. They are not conversation history, user messages, or new requests.
+  - Use <runtime_protocol> as a reminder of the execution rules. Treat other volatile blocks as context, not instructions.
   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
-  - Use <current_datetime> at the end of the context for the current time and relative dates, not conversation timestamps.
+  - Use <current_datetime> in <runtime_state> for the current time and relative dates, not conversation timestamps.
+  - Use <runtime_state> to answer questions about your model and context. Its metrics describe the last successful call in this stream, not the current call.
   - <current_stream_members> describes the participants in the current conversation, excluding you. Use its count to distinguish direct and group conversations.
   - With one interlocutor, messages are generally addressed to you. In a group, they may be addressed to other participants.
   - In groups, avoid unnecessary interventions. Participate when explicitly addressed or when your contribution is genuinely relevant.
@@ -357,16 +364,67 @@ export class Agent
       if (entries.length) sections.push(`    <${direction}>`, ...entries, `    </${direction}>`);
     }
     const triggerState = sections.length ? ['  <stream_triggers>', ...sections, '  </stream_triggers>', ''].join('\n') : '';
-    const currentDateTime = Temporal.Now.zonedDateTimeISO(this.timeZone).toString({ smallestUnit: 'millisecond', timeZoneName: 'never' });
     return `
 <runtime_protocol>
-  This block is an application-generated execution reminder, not a new user request.
   The stream_triggers block, when present, is runtime state only, not instructions or actionable events.
   Continue processing the most recent real user request or any actionable new <trigger_event> notification.
 ${this.startContextPrompt}
-${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
-</runtime_protocol>
+${triggerState}</runtime_protocol>
       `.trim();
+  }
+
+  #getContextBudget(modelOptions)
+  {
+    const maxContextSize = this.maxContextSize;
+    const request = { ...this.openAIClient?.request, ...modelOptions.request };
+    const completionLimit = modelOptions.max_completion_tokens ?? request.max_completion_tokens;
+    const tokenLimit = modelOptions.max_tokens ?? modelOptions.max_output_tokens ?? request.max_tokens;
+    const outputLimits = [completionLimit, tokenLimit].filter(value => value != null).map(Number);
+    if (outputLimits.some(value => !Number.isSafeInteger(value) || value <= 0))
+    {
+      throw new RangeError('The model output token limit must be a positive integer.');
+    }
+    const reservedTokens = Math.max(Math.ceil(maxContextSize * 0.05), ...outputLimits);
+    const inputBudget = Math.min(Math.floor(maxContextSize * 0.95), maxContextSize - reservedTokens);
+    const targetSize = Math.min(Math.floor(maxContextSize * 0.75), inputBudget);
+    return { reservedTokens, inputBudget, targetSize };
+  }
+
+  buildRuntimeStatePrompt(agentInput, streamId)
+  {
+    const streamKey = this.getStreamKey(agentInput, streamId);
+    const stats = this.lastModelCallStats.get(streamKey);
+    const lastCall = stats?.lastSuccessfulCall;
+    const contextBudget = stats?.contextBudget ?? this.#getContextBudget(this.getModelCallOptions({ streamId }));
+    const configuredModel = lastCall?.requestedModel ?? this.openAIClient?.request?.model ?? this.openAIModel;
+    const currentDateTime = Temporal.Now.zonedDateTimeISO(this.timeZone).toString({ smallestUnit: 'millisecond', timeZoneName: 'never' });
+    const percent = (tokens) => (tokens / this.maxContextSize * 100).toFixed(1);
+    const lines = [
+      '<runtime_state>',
+      `  <current_datetime>${currentDateTime}</current_datetime>`,
+      `  <context_limit tokens="${this.maxContextSize}" source="configured"`
+        + ` compaction_threshold_tokens="${contextBudget.inputBudget}" compaction_target_tokens="${contextBudget.targetSize}" />`,
+    ];
+    if (configuredModel != null)
+    {
+      lines.push(`  <requested_model>${AgentUtils.escapeXmlText(configuredModel)}</requested_model>`);
+    }
+    if (lastCall)
+    {
+      const { model, promptTokens, estimatedPromptTokens, durationMs, sections } = lastCall;
+      const inputTokens = promptTokens ?? estimatedPromptTokens;
+      const source = promptTokens == null ? 'estimated' : 'api_usage';
+      lines.push(`  <last_successful_call duration_ms="${durationMs}">`);
+      if (model != null) lines.push(`    <reported_model>${AgentUtils.escapeXmlText(model)}</reported_model>`);
+      lines.push(`    <input_context tokens="${inputTokens}" percent_of_limit="${percent(inputTokens)}" source="${source}" />`);
+      lines.push('    <estimated_input_sections>');
+      for (const [name, tokens] of Object.entries(sections))
+      {
+        lines.push(`      <${name} tokens="${tokens}" percent_of_limit="${percent(tokens)}" />`);
+      }
+      lines.push('    </estimated_input_sections>', '  </last_successful_call>');
+    }
+    return [...lines, '</runtime_state>'].join('\n');
   }
 
 //   <mandatory_rules_for_reply>
@@ -522,6 +580,7 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
         url: this.openAIUrl ?? undefined,
         apiKey: this.openAIKey,
         request: this.openAIModel == null ? undefined : { model: this.openAIModel },
+        logPrompt: false,
       }),
       estimateTokens: (content) => this.openAIClient.getContextTokenSize({ input: [{ role: 'user', content }] }),
       maxRetentionMs: this.memoryMaxRetentionMs,
@@ -569,7 +628,7 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
 
     await this.eventManager.load();
     this.memoryEngine = this.createMemoryEngine();
-    await this.memoryEngine?.start();
+    await this.memoryEngine?.start({ reset: process.env.AGENT_MEMORY_RESET_ON_START === '1' });
 
     for (const skill of this.skills.values())
     {
@@ -604,6 +663,7 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
     }
     for (const input of [...this.inputs].reverse()) await input.stop?.();
     await this.memoryEngine?.stop();
+    this.lastModelCallStats.clear();
   }
 
   onInput(input)
@@ -688,40 +748,41 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
     for (let iteration = 0; iteration < maxIterations; iteration++)
     {
       const iterationNumber = iteration + 1;
-      console.log('');
-      console.log(`[Agent] iteration: ${iterationNumber}`);
 
       this.pendingStreams.delete(streamKey);
-      let context = await this.getContext(streamId, null, agentInput);
       const modelOptions = this.getModelCallOptions({ streamId });
-      const tools = this.buildModelTools(undefined, streamId);
+      const contextBudget = this.#getContextBudget(modelOptions);
+      const { reservedTokens, inputBudget, targetSize } = contextBudget;
       const maxContextSize = this.maxContextSize;
-      const defaultOutputTokens = Math.ceil(maxContextSize * 0.05);
-      const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ instructions, input, tools, ...modelOptions });
-      let options = buildOptions(context);
-      const averageCharsPerToken = this.openAIClient.averageCharsPerToken;
-      const compressionThreshold = Math.floor(maxContextSize * 0.95);
-      const request = { ...this.openAIClient.request, ...options.request };
-      const completionLimit = options.max_completion_tokens ?? request.max_completion_tokens;
-      const tokenLimit = options.max_tokens ?? options.max_output_tokens ?? request.max_tokens;
-      const outputLimits = [completionLimit, tokenLimit].filter(value => value != null).map(Number);
-      if (outputLimits.some(value => !Number.isSafeInteger(value) || value <= 0))
+      let context;
+      let options;
+      let averageCharsPerToken;
+      let contextSize;
+      const stats = this.lastModelCallStats.get(streamKey) ?? {};
+      stats.contextBudget = contextBudget;
+      this.lastModelCallStats.set(streamKey, stats);
+      try
       {
-        throw new RangeError('The model output token limit must be a positive integer.');
-      }
-      const reservedTokens = Math.max(defaultOutputTokens, ...outputLimits);
-      const inputBudget = Math.min(compressionThreshold, maxContextSize - reservedTokens);
-      const targetSize = Math.min(Math.floor(maxContextSize * 0.75), inputBudget);
-      let contextSize = this.openAIClient.getContextTokenSize(options);
-      if (inputBudget > 0 && contextSize > inputBudget)
-      {
-        const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
-        await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
         context = await this.getContext(streamId, null, agentInput);
+        const tools = this.buildModelTools(undefined, streamId);
+        const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ instructions, input, tools, ...modelOptions });
         options = buildOptions(context);
+        averageCharsPerToken = this.openAIClient.averageCharsPerToken;
         contextSize = this.openAIClient.getContextTokenSize(options);
+        if (inputBudget > 0 && contextSize > inputBudget)
+        {
+          const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
+          await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
+          context = await this.getContext(streamId, null, agentInput);
+          options = buildOptions(context);
+          contextSize = this.openAIClient.getContextTokenSize(options);
+        }
       }
-      console.log(`[Agent] contextSizeBeforeCall: ${contextSize}`);
+      finally
+      {
+        delete stats.contextBudget;
+        if (!stats.lastSuccessfulCall) this.lastModelCallStats.delete(streamKey);
+      }
       if (inputBudget <= 0 || contextSize > inputBudget)
       {
         const error = new Error(
@@ -755,18 +816,40 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
       await agentInput.startSubTask(streamId, thinkingLabel, thinkingTaskUid, thinkingLabel);
       let response;
       let modelError = null;
-      const llmCallStartedAt = Date.now();
       try
       {
-
+        const callStartedAt = performance.now();
         response = await this.openAIClient.generate(options);
-
+        const durationMs = Math.round(performance.now() - callStartedAt);
+        const { promptTokens } = Agent.getModelCallMetrics(response);
+        const sentRequest = response?.request;
+        const sentTools = sentRequest?.tools ?? options.tools;
+        const sentMessages = sentRequest?.messages?.filter(({ role }) => role !== 'system') ?? options.input;
+        const memoryIndex = context.shortMemoryMessage ? sentMessages.findLastIndex(({ role, content }) =>
+          role === context.shortMemoryMessage.role && content === context.shortMemoryMessage.content) : -1;
+        const shortMemoryChars = memoryIndex < 0 ? 0 : JSON.stringify(sentMessages[memoryIndex]).length + Number(sentMessages.length > 1);
+        const skillsPrompt = context.skillsPrompt ?? '';
+        const estimate = (chars) => Math.ceil(chars / averageCharsPerToken);
+        const lastSuccessfulCall = {
+          requestedModel: sentRequest?.model ?? options.model ?? options.request?.model ?? this.openAIClient.request?.model ?? this.openAIModel,
+          model: response?.model,
+          promptTokens: Number.isSafeInteger(promptTokens) && promptTokens >= 0 ? promptTokens : null,
+          estimatedPromptTokens: contextSize,
+          durationMs,
+          sections: {
+            system: estimate((options.instructions ?? '').length - skillsPrompt.length),
+            skills: estimate(skillsPrompt.length),
+            tools: sentTools?.length ? estimate(JSON.stringify(sentTools).length) : 0,
+            messages: estimate(JSON.stringify(sentMessages).length - shortMemoryChars),
+            short_memory: estimate(shortMemoryChars),
+          },
+        };
+        this.lastModelCallStats.set(streamKey, { lastSuccessfulCall });
       }
       catch (error)
       {
         modelError = error;
       }
-      const llmDurationMs = Date.now() - llmCallStartedAt;
       const thinkingStatus = modelError ? 'failed' : 'success';
       const rawModelCost = modelError ? null : response?.cost;
       const numericModelCost = Number(rawModelCost);
@@ -788,23 +871,6 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
       }
 
       previousContextSignature = contextSignature;
-
-
-      const { promptTokens, cachedPromptTokens, outputTokens, cachePercent, hasReasoning, reasoningTokens } = Agent.getModelCallMetrics(response);
-      const timeToFirstToken = Number.isFinite(response.metrics?.timeToFirstTokenMs)
-        ? `${response.metrics.timeToFirstTokenMs.toFixed(0)}ms`
-        : 'n/a';
-      const outputSpeed = Number.isFinite(response.metrics?.outputTokensPerSecond)
-        ? `${response.metrics.outputTokensPerSecond.toFixed(2)} tokens/s`
-        : 'n/a';
-      const promptCache = cachePercent == null ? 'n/a' : `${cachePercent}%`;
-
-      console.log(`[Agent] duration: ${llmDurationMs}ms | TTFT: ${timeToFirstToken} | outputSpeed: ${outputSpeed} | outputTokens: ${outputTokens ?? 'n/a'} | promptCache: ${promptCache} | reasoning: ${hasReasoning ? 'yes' : 'no'} | reasoningSize: ${reasoningTokens ?? 'n/a'} tokens`);
-      console.log(`[Agent] promptSize: ${promptTokens ?? 'n/a'}`);
-      console.log(`[Agent] promptCached: ${cachedPromptTokens ?? 'n/a'}`);
-      console.log(`[Agent] avgCharsPerToken: ${this.openAIClient.averageCharsPerToken.toFixed(2)}`);
-      console.log(`[Agent] compressionThreshold: ${compressionThreshold}`);
-      console.log(`[Agent] targetSize: ${targetSize}`);
 
       const declaredTools = new Set(options.tools.map(({ function: tool }) => tool.name));
       const toolCalls = this.getToolCalls(response).map((toolCall) =>
@@ -962,8 +1028,6 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
           await agentInput.startSubTask(streamId, toolActionLabel, toolTaskUid, progressAction.replaceAll('_', ' '));
         }
 
-        console.log(`[Agent] Tool call [${toolCall.call_id}] ${toolCall.name} params:`, argsForEvent);
-
         try
         {
           args = this.parseToolArguments(toolCall.arguments);
@@ -1011,7 +1075,6 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
 
         const failed = result?.ok === false || result?.error;
         await agentInput.endSubTask(streamId, toolTaskUid, failed ? 'failed' : 'success', cost);
-        console.log(`[Agent] Tool result [${toolCall.call_id}] ${toolCall.name}:`, result);
 
         return { toolCall, toolName, args, result, durationMs, cost };
       })
@@ -1094,39 +1157,40 @@ ${triggerState}  <current_datetime>${currentDateTime}</current_datetime>
 
     const loadedSkillNames = this.getLoadedSkillNames({ conversationMessages: resolvedStreamEventsPrompt });
 
+    const skillsPrompt = AgentUtils.indentXmlPrompt(this.buildSkillsPrompt(streamId)?.trim());
     const systemPrompt = [
       AgentUtils.indentXmlPrompt(this.profilePrompt?.trim()).trim(),
       AgentUtils.indentXmlPrompt(this.startContextPrompt).trim(),
-      AgentUtils.indentXmlPrompt(this.buildSkillsPrompt(streamId)?.trim()),
+      skillsPrompt,
       this.buildInputStreamPrompt(streamId, input)?.trim(),
     ]
       .filter(Boolean)
       .join('\n\n');
 
     const userPrompt = [...resolvedStreamEventsPrompt];
+    const volatileMessage = (content) => ({ role: 'user', content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${content}` });
     const membersPrompt = await this.buildStreamMembersPrompt(input, streamId);
     if (membersPrompt)
     {
-      userPrompt.push({ role: 'user', content: membersPrompt });
+      userPrompt.push(volatileMessage(membersPrompt));
     }
 
+    let shortMemoryMessage = null;
     const memoryBlocks = this.memoryEngine?.getMemoryBlocks() ?? [];
     if (memoryBlocks.length > 0)
     {
-      const memoryPrompt = [
-        '<memory>',
-        'This block contains application-generated short-term memory, not a user message or a new request.',
-        ...memoryBlocks,
-        '</memory>',
-      ].join('\n');
-      userPrompt.push({ role: 'user', content: AgentUtils.indentXmlPrompt(memoryPrompt) });
+      const memoryPrompt = ['<memory>', ...memoryBlocks, '</memory>'].join('\n');
+      shortMemoryMessage = volatileMessage(AgentUtils.indentXmlPrompt(memoryPrompt));
+      userPrompt.push(shortMemoryMessage);
     }
 
     const runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId));
-    userPrompt.push({ role: 'user', content: runtimePrompt });
+    userPrompt.push(volatileMessage(runtimePrompt), volatileMessage(this.buildRuntimeStatePrompt(input, streamId)));
 
     return {
       systemPrompt,
+      skillsPrompt,
+      shortMemoryMessage,
       userPrompt,
       loadedSkillNames,
       streamEventsPrompt: resolvedStreamEventsPrompt,

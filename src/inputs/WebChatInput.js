@@ -155,7 +155,7 @@ export class WebChatInput extends AgentInput
       if (!origin || message.eventType === 'reaction') return;
       if (origin.source === this.source && origin.streamId === message.streamId)
       {
-        this.rememberOwnMessage(message.streamId, message.message, message.timestamp, origin);
+        await this.rememberOwnMessage(message.streamId, message.message, message.timestamp, origin);
         return;
       }
     }

@@ -45,12 +45,10 @@ export class AgentInput
 
   async startTask(streamId)
   {
-    console.log(`Starting task for stream ID ${streamId}`);
   }
 
   async startSubTask(streamId, label, taskUid = '', progressLabel = '')
   {
-    console.log(`Subtask start for stream ID ${streamId} [${taskUid || 'no-task-uid'}]: ${label || ''}`);
   }
 
   async updateSubTaskLabel(streamId, label, taskUid)
@@ -59,13 +57,10 @@ export class AgentInput
 
   async endSubTask(streamId, taskUid = '', status = 'success', cost = null)
   {
-    const costLabel = cost == null ? '' : `, cost: ${cost}`;
-    console.log(`Subtask end for stream ID ${streamId} [${taskUid || 'no-task-uid'}]: ${status || 'success'}${costLabel}`);
   }
 
   async endTask(streamId)
   {
-    console.log(`End task for stream ID ${streamId}`);
   }
 
   async pushEvent(event, { pendingTriggerEvents, ...options } = {})
@@ -156,13 +151,13 @@ export class AgentInput
     if (event) this.agent.onInput({ agentInput: this, streamId });
   }
 
-  rememberOwnMessage(streamId, content, datetime, origin)
+  async rememberOwnMessage(streamId, content, timestamp, origin)
   {
-    const beforeCreatedAt = new Date().toISOString();
-    this.agent.memoryEngine?.injectEvent({
-      type: 'output_message', datetime, channel: this.source, stream: streamId,
-      author: { id: 'assistant', name: this.agent.name }, origin, content,
-    }, (limit) => this.agent.eventManager.getMemoryHistory(this.source, streamId, limit, { beforeCreatedAt }));
+    await this.agent.eventManager.push({
+      type: 'output_message', source: this.source, streamId, timestamp,
+      senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: content,
+      metadata: { origin, memoryOnly: true },
+    });
   }
 
   async activateCrossStreamOutput(event)

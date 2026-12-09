@@ -14,7 +14,8 @@ export class DbQueryAgentEvents extends DbQueryObject
         event.stream_uuid AS stream_uuid,
         event.type AS type,
         event.active AS active,
-        event.sequence AS sequence
+        event.sequence AS sequence,
+        event.created_at AS created_at
       FROM event
     `;
 

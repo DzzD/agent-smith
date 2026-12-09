@@ -47,7 +47,7 @@ test('Matrix routes its own messages when they return from the room', async () =
   const sender = '@smith:example.test';
   client.getUserId = async () => sender;
   const input = new MatrixInput({ matrixClient: client });
-  input.agent = { name: 'Smith', memoryEngine: { injectEvent: event => remembered.push(event) }, onInput: event => wakes.push(event) };
+  input.agent = { name: 'Smith', eventManager: { push: async event => remembered.push(event) }, onInput: event => wakes.push(event) };
   input.pushEvent = async event => received.push(event);
   skill.agent = { getInputBySource: () => input };
   const args = { roomId, message: 'Bonjour' };
@@ -77,7 +77,9 @@ test('Matrix routes its own messages when they return from the room', async () =
   ]);
   assert.equal(wakes.length, 2);
   assert.equal(remembered.length, 1);
-  assert.equal(remembered[0].content, 'Bonjour');
+  assert.equal(remembered[0].type, 'output_message');
+  assert.equal(remembered[0].data, 'Bonjour');
+  assert.deepEqual(remembered[0].metadata, { origin: { source: 'matrix', streamId: roomId }, memoryOnly: true });
   input.pushEvent = async () => null;
   await input.onMessage({ sender, roomId, content: sent[0].payload, eventId: '$not-persisted' });
   assert.equal(wakes.length, 2);

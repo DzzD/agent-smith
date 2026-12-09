@@ -13,6 +13,8 @@ export class OpenAIChatCompletion extends OpenAIClient
     request = {},
     averageCharsPerToken = 3.6,
     stream = false,
+    logPrompt = true,
+    exchangeLogLabel = null,
   } = {})
   {
     super({ apiKey, url });
@@ -24,6 +26,8 @@ export class OpenAIChatCompletion extends OpenAIClient
 
     this.averageCharsPerToken = averageCharsPerToken;
     this.stream = stream;
+    this.logPrompt = logPrompt;
+    this.exchangeLogLabel = exchangeLogLabel;
   }
 
   updateAverageCharsPerTokenFromUsage(requestBody, payload)
@@ -577,11 +581,45 @@ if ('max_completion_tokens' in options)
     }
   }
 
+  #logExchangeRequest({ messages, ...parameters })
+  {
+    const sections = [JSON.stringify(parameters, null, 2)];
+    for (const { role, content, ...metadata } of messages)
+    {
+      sections.push(`[${role}]`);
+      if (Object.keys(metadata).length) sections.push(JSON.stringify(metadata, null, 2));
+      if (role === 'user' && typeof content === 'string')
+      {
+        let parsed;
+        try
+        {
+          parsed = JSON.parse(content);
+        }
+        catch
+        {
+          parsed = null;
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+        {
+          for (const [name, value] of Object.entries(parsed))
+          {
+            sections.push(`${name}:\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`);
+          }
+          continue;
+        }
+      }
+      sections.push(typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+    }
+    console.debug(`${this.exchangeLogLabel} Request:\n${sections.join('\n\n')}`);
+  }
+
   async postStreamingCompletion(body, { signal } = {})
   {
     const endpointUrl = this._buildEndpointUrl('chat/completions');
     const requestStartedAt = performance.now();
-    const wireBody = JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } });
+    const request = { ...body, stream: true, stream_options: { include_usage: true } };
+    if (this.exchangeLogLabel) this.#logExchangeRequest(request);
+    const wireBody = JSON.stringify(request);
     await Promise.resolve();
     const response = await fetch(endpointUrl, {
       method: 'POST',
@@ -717,7 +755,8 @@ if ('max_completion_tokens' in options)
   {
     const body = this.buildRequest(options);
 
-    this.logMessages(body.messages);
+    if (this.logPrompt) this.logMessages(body.messages);
+    if (this.exchangeLogLabel && !this.stream) this.#logExchangeRequest(body);
 
     const requestStartedAt = performance.now();
     const result = this.stream
@@ -741,6 +780,7 @@ if ('max_completion_tokens' in options)
 
     const assistantText =
       OpenAIChatCompletion.extractOutputText(finalPayload);
+    if (this.exchangeLogLabel) console.debug(`${this.exchangeLogLabel} Response:\n${assistantText}`);
 
     this.updateAverageCharsPerTokenFromUsage(body, finalPayload);
 

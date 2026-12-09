@@ -73,6 +73,62 @@ test('Agent propagates the chat completion streaming option', () =>
   assert.equal(agent.createOpenAIClient().stream, true);
 });
 
+test('exposes runtime state from the previous successful model call in the same stream', async (t) =>
+{
+  const agent = new Agent({ openAIModel: 'configured-model', maxContextSize: 20_000 });
+  const agentInput = { source: 'webchat', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent: async () => {} };
+  const otherInput = { ...agentInput, source: 'matrix' };
+  const skillsPrompt = '<skills>Test capability</skills>';
+  t.mock.method(agent, 'buildSkillsPrompt', () => skillsPrompt);
+  t.mock.method(agent, 'buildInputStreamPrompt', () => '');
+  t.mock.method(agent, 'buildStreamEventsPrompt', async () => [{ role: 'user', content: 'What model are you using?' }]);
+  t.mock.method(agent.triggerManager, 'listActiveForStream', async () => []);
+  agent.openAIClient = agent.createOpenAIClient();
+  agent.memoryEngine = { getMemoryBlocks: () => ['<short_term><fact>Test fact</fact></short_term>'] };
+  const generate = t.mock.method(agent.openAIClient, 'generate', async (options) => ({
+    ...(generate.mock.callCount() === 0 ? { model: 'served<&>', usage: { prompt_tokens: 2_000 } } : {}),
+    request: agent.openAIClient.buildRequest(options),
+    choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }],
+  }));
+  const args = { agentInput, streamId: 'room' };
+  await agent.runTask(args);
+  const streamKey = agent.getStreamKey(agentInput, 'room');
+  assert.equal(agent.lastModelCallStats.get(streamKey).lastSuccessfulCall.promptTokens, 2_000);
+  const [firstRequest] = generate.mock.calls[0].arguments;
+  assert.match(firstRequest.input.at(-1).content, /<requested_model>configured-model<\/requested_model>/);
+  assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
+  assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
+  assert.doesNotMatch(firstRequest.input.at(-1).content, /<last_successful_call/);
+  assert.doesNotMatch(firstRequest.input.at(-2).content, /<\/current_datetime>/);
+  assert.doesNotMatch(agent.buildRuntimeStatePrompt(otherInput, 'room'), /<last_successful_call/);
+  assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'other'), /<last_successful_call/);
+
+  agent.memoryEngine = null;
+  await agent.runTask(args);
+  const [secondRequest] = generate.mock.calls[1].arguments;
+  const state = secondRequest.input.at(-1).content;
+  assert.match(state, /<reported_model>served&lt;&amp;&gt;<\/reported_model>/);
+  assert.match(state, /<last_successful_call duration_ms="\d+">/);
+  assert.match(state, /<input_context tokens="2000" percent_of_limit="10\.0" source="api_usage"/);
+  for (const name of ['system', 'skills', 'tools', 'messages'])
+  {
+    assert.match(state, new RegExp(`<${name} tokens="[1-9]\\d*" percent_of_limit="\\d+\\.\\d"`));
+  }
+  const sentMessages = agent.openAIClient.buildRequest(firstRequest).messages.filter(({ role }) => role !== 'system');
+  const messagesWithoutMemory = sentMessages.filter(({ content }) => !content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`));
+  assert.equal(messagesWithoutMemory.length, sentMessages.length - 1);
+  const messagesChars = JSON.stringify(messagesWithoutMemory).length;
+  const expectedMemoryTokens = Math.ceil((JSON.stringify(sentMessages).length - messagesChars) / agent.openAIClient.averageCharsPerToken);
+  const expectedMessagesTokens = Math.ceil(messagesChars / agent.openAIClient.averageCharsPerToken);
+  assert.ok(state.includes(`<short_memory tokens="${expectedMemoryTokens}" percent_of_limit="${(expectedMemoryTokens / 200).toFixed(1)}" />`));
+  assert.ok(state.includes(`<messages tokens="${expectedMessagesTokens}" `));
+  assert.match(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<input_context tokens="\d+" percent_of_limit="[\d.]+" source="estimated"/);
+  assert.match(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<short_memory tokens="0" percent_of_limit="0\.0"/);
+  await agent.stop();
+  assert.equal(agent.lastModelCallStats.size, 0);
+  assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<last_successful_call/);
+});
+
 test('compresses the complete request, including its closing instruction, before sending it', async (t) =>
 {
   const agent = new Agent({ maxContextSize: 100, inlineToolMaxSize: 1_000 });
@@ -141,14 +197,27 @@ test('blocks an oversized request after compression and reserves the configured 
   const agent = new Agent({ maxContextSize: 100 });
   const answer = t.mock.fn(async () => {});
   const agentInput = { source: 'test', answer };
-  t.mock.method(agent, 'getModelCallOptions', () => ({ request: { max_completion_tokens: 30 } }));
+  const getModelCallOptions = t.mock.method(agent, 'getModelCallOptions', () => ({ request: { max_completion_tokens: 30 } }));
   t.mock.method(agent, 'getContext', async () => ({ systemPrompt: 'system', userPrompt: [], loadedSkillNames: new Set() }));
   const getContextTokenSize = t.mock.fn(() => 71);
   const generate = t.mock.fn();
   agent.openAIClient = { averageCharsPerToken: 1, getContextTokenSize, generate };
-  const compress = t.mock.fn(async (source, streamId, target) => assert.equal(target, 70));
+  const compress = t.mock.fn(async (source, streamId, target) =>
+  {
+    assert.equal(target, 70);
+    const stats = agent.lastModelCallStats.get(agent.getStreamKey(agentInput, streamId));
+    assert.deepEqual(stats.contextBudget, { reservedTokens: 30, inputBudget: 70, targetSize: 70 });
+    const state = agent.buildRuntimeStatePrompt(agentInput, streamId);
+    assert.match(state, /compaction_threshold_tokens="70" compaction_target_tokens="70"/);
+    assert.doesNotMatch(state, /<last_successful_call/);
+    assert.equal(getModelCallOptions.mock.callCount(), 1);
+  });
   agent.eventManager = { compressStream: compress };
   await assert.rejects(agent.runTask({ agentInput, streamId: 'room' }), /71 input tokens plus 30 reserved, limit 100/);
+  assert.equal(agent.lastModelCallStats.size, 0);
+  const state = agent.buildRuntimeStatePrompt(agentInput, 'room');
+  assert.match(state, /compaction_threshold_tokens="70" compaction_target_tokens="70"/);
+  assert.equal(getModelCallOptions.mock.callCount(), 2);
   assert.equal(compress.mock.callCount(), 1);
   assert.equal(getContextTokenSize.mock.callCount(), 2);
   assert.equal(generate.mock.callCount(), 0);

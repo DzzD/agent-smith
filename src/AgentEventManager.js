@@ -172,7 +172,7 @@ export class AgentEventManager
     dbEvent.streamUuid = stream.uuid;
     dbEvent.type = type;
     dbEvent.data = eventData;
-    dbEvent.active = true;
+    dbEvent.active = !(type === 'output_message' && eventData.metadata?.memoryOnly === true);
     await dbEvent.save(true);
     pushedEvent.uuid = dbEvent.uuid;
     pushedEvent.streamUuid = stream.uuid;
@@ -193,7 +193,7 @@ export class AgentEventManager
   {
     return {
       type: message.type,
-      datetime: message.createdAt,
+      datetime: message.metadata?.memoryOnly === true ? message.timestamp ?? message.createdAt : message.createdAt,
       channel: channelUid,
       stream: streamId,
       author: { id: message.senderId, name: message.senderName ?? (message.type === 'output_message' ? this.agent.name : undefined) },
@@ -634,7 +634,7 @@ export class AgentEventManager
 
       if (type === 'output_message' || type === 'output_file')
       {
-        if (type === 'output_message' && event.metadata?.origin)
+        if (type === 'output_message' && event.metadata?.origin && event.metadata.memoryOnly !== true)
         {
           const messageId = AgentUtils.escapeXmlAttribute(event.messageId ?? '');
           const parentMessageId = AgentUtils.escapeXmlAttribute(event.parentMessageId ?? '');

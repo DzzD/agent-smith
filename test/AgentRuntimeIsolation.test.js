@@ -45,12 +45,13 @@ test('appends the current server instant in the agent time zone and refreshes it
   const agent = new Agent({ timeZone: 'Europe/Paris' });
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-29T00:59:59.123Z') });
 
-  const before = await agent.buildEndContextPrompt('webchat', 'room');
-  assert.match(before, /<current_datetime>2026-03-29T01:59:59\.123\+01:00<\/current_datetime>\s*<\/runtime_protocol>$/);
+  const input = new RuntimeTestInput('webchat');
+  const before = agent.buildRuntimeStatePrompt(input, 'room');
+  assert.match(before, /<current_datetime>2026-03-29T01:59:59\.123\+01:00<\/current_datetime>/);
 
   t.mock.timers.tick(1000);
-  const after = await agent.buildEndContextPrompt('webchat', 'room');
-  assert.match(after, /<current_datetime>2026-03-29T03:00:00\.123\+02:00<\/current_datetime>\s*<\/runtime_protocol>$/);
+  const after = agent.buildRuntimeStatePrompt(input, 'room');
+  assert.match(after, /<current_datetime>2026-03-29T03:00:00\.123\+02:00<\/current_datetime>/);
   assert.match(agent.startContextPrompt, /default time zone is Europe\/Paris/);
   assert.equal(agent.findSkillByToolName('agent_get_current_time'), null);
   assert.throws(() => new Agent({ timeZone: 'Invalid/Zone' }), /IANA time zone/);
@@ -77,7 +78,7 @@ test('refreshes stream trigger state in the runtime protocol without disclosing 
   assert.ok(before.includes('<filter>{"eventType":"input_message","textContains":"&lt;ok&gt;"}</filter>'));
   assert.match(before, /<description>Follow up &amp; close<\/description>/);
   assert.doesNotMatch(before, /Private source intent/);
-  assert.match(before, /<\/stream_triggers>\s*<current_datetime>/);
+  assert.doesNotMatch(before, /<\/current_datetime>/);
 
   triggers = [incoming];
   assert.doesNotMatch(await agent.buildEndContextPrompt('webchat', 'room'), /<outgoing>/);
@@ -137,7 +138,7 @@ test('sorts current stream members by last message, name and stable id before tr
   const { systemPrompt, userPrompt: [first] } = await agent.getContext('room', [], matrix);
   assert.match(systemPrompt, /<current_stream_members> describes the participants/);
   assert.equal(first.role, 'user');
-  assert.match(first.content, /^<current_stream_members count="15" truncated="true">/);
+  assert.match(first.content, /\n<current_stream_members count="15" truncated="true">/);
   assert.deepEqual([...first.content.matchAll(/<member id="([^"]+)"/g)].map((match) => match[1]), [
     'z', 'a&amp;&quot;', 'b', 'same-1', 'same-2', 'extra-0', 'extra-1', 'extra-2', 'extra-3', 'extra-4',
   ]);
@@ -163,7 +164,7 @@ test('uses the agent subclass override to build the stream members prompt', asyn
   }
 
   const { userPrompt: [members] } = await new CustomAgent().getContext('room', [], input);
-  assert.deepEqual(members, { role: 'user', content: membersPrompt });
+  assert.deepEqual(members, { role: 'user', content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${membersPrompt}` });
 });
 
 test('ignores legacy private cross-stream instructions when building model context', () =>

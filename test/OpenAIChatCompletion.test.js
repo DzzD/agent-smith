@@ -27,6 +27,46 @@ test('OpenAIChatCompletion logs message character and estimated token counts wit
   assert.ok(logs.includes(`role: user | chars: ${messageChars} | tokens: ~${Math.ceil(messageChars / 4)}`));
 });
 
+test('OpenAIChatCompletion can send a prompt without logging it', async (contextTest) =>
+{
+  const client = new OpenAIChatCompletion({ apiKey: 'test-key', logPrompt: false });
+  const logMessages = contextTest.mock.method(client, 'logMessages');
+  const postJson = contextTest.mock.method(client, 'postJson', async () => ({
+    payload: { choices: [{ message: { role: 'assistant', content: 'Done' } }] },
+  }));
+
+  await client.generate({ input: 'Private test context' });
+
+  assert.equal(logMessages.mock.callCount(), 0);
+  assert.equal(postJson.mock.calls[0].arguments[1].messages[0].content, 'Private test context');
+});
+
+test('Agent dumps the main context but does not log memory requests or responses', async (contextTest) =>
+{
+  const agent = new Agent({ openAIKey: 'test-key', openAIModel: 'memory-test' });
+  const debug = contextTest.mock.method(console, 'debug', () => {});
+  const payload = {
+    choices: [{ message: { role: 'assistant', content: '{"fact":null}' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 42, completion_tokens: 5 },
+  };
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+  const options = {
+    messages: [{ role: 'user', content: JSON.stringify({ event: { content: 'Memory input' } }) }],
+    response_format: { type: 'json_object' },
+  };
+
+  await agent.createOpenAIClient().generate({ instructions: 'Agent instructions', input: 'Conversation context' });
+  const logs = debug.mock.calls.map(({ arguments: [text] }) => text);
+  assert.ok(logs.some((text) => text.includes('OPENAI MESSAGES')));
+  assert.ok(logs.includes('Agent instructions'));
+  assert.ok(logs.includes('Conversation context'));
+  await agent.createMemoryEngine().llm.generate(options);
+
+  const { messages } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
+  assert.deepEqual(messages, options.messages);
+  assert.equal(debug.mock.callCount(), logs.length);
+});
+
 test('OpenAIChatCompletion reconstructs streamed responses and measures TTFT and throughput', async () =>
 {
   const client = new OpenAIChatCompletion({ apiKey: 'test-key', stream: true });

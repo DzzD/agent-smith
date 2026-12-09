@@ -58,7 +58,9 @@ Percentages are based on `maxContextSize` (the model window in tokens, set by `A
 
 DOM and temporary-file reads fit both the reading and event limits and keep their pagination cursors. For file reads, pass `nextReadArguments` unchanged. Large results from tools such as HTTP and temporary-file search can be stored as temporary files rather than inserted into the model context. Lazy skill definitions remain inline so compression can still deactivate them when they leave the context.
 
-The agent estimates the complete model input, including the tool declarations and closing instruction. Compression starts above 95% of the window, targets 75%, and respects a generation reserve of at least 5% (or the configured output token limit, if larger). The final request is measured again after compression and is not sent if it still exceeds the estimated input budget.
+The agent estimates the complete model input, including the tool declarations and closing instruction. Compression normally starts above 95% of the window and targets 75%. Both values are capped by the input budget after reserving at least 5% for generation (or the configured output token limit, if larger). The effective values appear in `<context_limit>` as `compaction_threshold_tokens` and `compaction_target_tokens`. The final request is measured again after compression and is not sent if it still exceeds the estimated input budget.
+
+The volatile `<runtime_state>` block exposes the current time in the agent's time zone and the configured context limit. After a successful model call, it also includes the requested model, the model reported by the provider when available, the call duration, and input token usage for that stream's last successful call. The input total uses API usage when available and falls back to an estimate. System instructions (excluding skills), skill descriptions, tool schemas, messages, and the short-term memory block sent to the model are estimated separately as tokens and percentages of the configured limit. The runtime block is not stored in the conversation journal or short-term memory.
 
 ## Automatic short-term memory
 
@@ -66,7 +68,9 @@ Agent creates a short-term memory engine at startup by default. Its separate cha
 
 The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for the limits. Its factory reads the optional `AGENT_MEMORY_OPENAI_URL`, `AGENT_MEMORY_OPENAI_KEY` and `AGENT_MEMORY_OPENAI_MODEL` overrides. None are required.
 
-The memory engine processes incoming and outgoing messages in order without blocking the main agent. The agent supplies up to 10 preceding messages from the same stream; the memory model uses them only to interpret the current event. A custom engine can set `maxRecentEvents` and `maxRecentTokens` (defaults to the fact budget). The oldest preceding messages are dropped first to fit the context budget.
+For a clean test run, use `AGENT_MEMORY_RESET_ON_START=1 npm start`. This permanently clears only the starting agent's persisted short-term memory. The conversation history is unchanged, and short-term memory starts collecting new facts immediately. Leave the flag unset for normal restarts.
+
+The memory engine processes incoming and outgoing messages in order without blocking the main agent. It uses up to 10 preceding messages from the same stream to interpret the current event. Local echoes received from WebChat and Matrix are persisted as inactive `output_message` events, so they remain available to memory after restart without entering the main conversation prompt or waking the agent. A custom engine can set `maxRecentEvents` and `maxRecentTokens` (defaults to the fact budget). The oldest preceding messages are dropped first to fit the context budget.
 
 Run `npm run db:update` before starting this version (schema 21). Short-term facts are shared across streams of the same agent, restored from `agent.short_memory` at startup, and never written to stream history. The memory worker saves the snapshot when facts change; prompt construction reads only the in-memory cache.
 
