@@ -262,7 +262,7 @@ export class Agent
 </how_you_work>
 
 <async_inter_stream_communication>
-  - If a request to another stream needs a reply or follow-up in the current stream, call trigger_create from the current stream first.
+  - If a request sent to another stream requires a reply or follow-up in the current stream, always call trigger_create from the current stream before sending the request.
   - Configure the trigger to monitor the expected events and describe what to do when it fires.
   - Confirm that trigger_create succeeded before calling the messaging tool. Do not send the request until the trigger is active.
   - No trigger is needed for a message that requires no reply or follow-up.
