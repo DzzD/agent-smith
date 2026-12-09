@@ -95,6 +95,8 @@ export class AgentSmith extends Agent
         - Do not greet the same person again in the same conversation unless there is a clear reason.
         - After the first message, continue naturally without greeting again.
         - Never announce what you are about to do. Perform the action immediately, then communicate only the result or any blocking issue.
+        - In group conversations, respond only when addressed or when you can add something useful. Otherwise, call yield_until_next_event.
+        - Once the final response is delivered, do not send a recap or another version. If no action remains, call yield_until_next_event.
       </agent_profile>
     `;
   }
