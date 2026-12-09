@@ -29,7 +29,7 @@
     "@js-temporal/polyfill": "^0.5.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "app-core": "git+https://github.com/DzzD/appcorejs.git#f2ab5170ae9bc5d2ec0390fe78f06e7ec852b58a",
+    "app-core": "git+https://github.com/DzzD/appcorejs.git#4b0809266678174e8989b8e2c419e6fa6ad5925b",
     "canvas": "^3.2.3",
     "docx": "^9.7.1",
     "dotenv": "^17.4.1",

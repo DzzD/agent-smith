@@ -207,13 +207,15 @@ test('MemoryEngine persists promotions and retries failed filters and permanent 
       return { assistant_text: '{"keep":[0,0]}' };
     },
   };
-  const storeLongTermMemory = t.mock.fn(async () =>
+  const storeAutomaticMemory = t.mock.fn(async () =>
   {
-    if (storeLongTermMemory.mock.callCount() === 0) throw new Error('Storage unavailable');
+    if (storeAutomaticMemory.mock.callCount() === 0) throw new Error('Storage unavailable');
   });
+  const agent = new Agent();
+  agent.skills.set('MemorySkill', { storeAutomaticMemory });
   const createEngine = () => new MemoryEngine({
-    llm, estimateTokens: content => content.length, agentUuid: 'test-agent', maxRetentionMs: 50, maxTokens: 250,
-    mediumMaxRetentionMs: 1000, mediumMaxTokens: 250, storeLongTermMemory,
+    agent, llm, estimateTokens: content => content.length, agentUuid: 'test-agent', maxRetentionMs: 50, maxTokens: 250,
+    mediumMaxRetentionMs: 1000, mediumMaxTokens: 250,
   });
   const engine = createEngine();
   t.after(() => engine.stop());
@@ -237,30 +239,37 @@ test('MemoryEngine persists promotions and retries failed filters and permanent 
   await restarted.start();
   await setImmediate();
   assert.deepEqual(snapshot, []);
-  assert.equal(storeLongTermMemory.mock.callCount(), 2);
+  assert.equal(storeAutomaticMemory.mock.callCount(), 2);
   assert.deepEqual(restarted.getMemoryBlocks(), []);
 });
 
 test('MemoryEngine filters medium-term overflow immediately after a short-term promotion', async (t) =>
 {
   const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
   const oldFact = { createdAt: now - 10, xml: '  <fact>Older medium-term fact</fact>' };
   const newFact = { createdAt: now - 100, xml: '  <fact>Promoted short-term fact</fact>' };
-  t.mock.method(AgentAgent, 'loadShortMemory', async () => ({ shortTerm: [newFact], mediumTerm: [oldFact] }));
+  const recentFact = { createdAt: now, xml: '  <fact>Retained short-term fact</fact>' };
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => ({ shortTerm: [newFact, recentFact], mediumTerm: [oldFact] }));
   t.mock.method(AgentAgent, 'saveShortMemory', async () => {});
   const generate = t.mock.fn(async () => ({ assistant_text: '{"keep":[0]}' }));
-  const storeLongTermMemory = t.mock.fn(async () => {});
+  const agent = new Agent();
+  const storeAutomaticMemory = t.mock.fn(async () => {});
   const engine = new MemoryEngine({
-    agentUuid: 'test-agent', llm: { generate }, estimateTokens: content => content.length,
-    maxRetentionMs: 50, maxTokens: 250, mediumMaxRetentionMs: 60000, mediumMaxTokens: 100, storeLongTermMemory,
+    agent, agentUuid: 'test-agent', llm: { generate }, estimateTokens: content => content.length,
+    maxRetentionMs: 50, maxTokens: 250, mediumMaxRetentionMs: 60000, mediumMaxTokens: 100,
   });
+  agent.skills.set('MemorySkill', { storeAutomaticMemory });
   t.after(() => engine.stop());
   await engine.start();
   await setImmediate();
 
   assert.equal(generate.mock.callCount(), 2);
-  assert.deepEqual(storeLongTermMemory.mock.calls[0].arguments, [oldFact]);
-  assert.deepEqual(engine.getMemoryBlocks(), [`<medium_term>\n${newFact.xml}\n</medium_term>`]);
+  assert.deepEqual(storeAutomaticMemory.mock.calls[0].arguments, [oldFact]);
+  assert.deepEqual(engine.getMemoryBlocks(), [
+    `<medium_term>\n${newFact.xml}\n</medium_term>`,
+    `<short_term>\n${recentFact.xml}\n</short_term>`,
+  ]);
 });
 
 test('Agent clears persisted short memory before processing events when the startup flag is enabled', async (t) =>

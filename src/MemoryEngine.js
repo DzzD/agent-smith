@@ -41,7 +41,7 @@ export class MemoryEngine
 
   constructor({
     llm, estimateTokens, maxRetentionMs, maxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens, agentUuid = null,
-    mediumMaxRetentionMs = 30 * 86400000, mediumMaxTokens = maxTokens, storeLongTermMemory,
+    mediumMaxRetentionMs = 30 * 86400000, mediumMaxTokens = maxTokens, agent = null,
   })
   {
     if (!Number.isSafeInteger(maxRetentionMs) || maxRetentionMs <= 0)
@@ -82,7 +82,7 @@ export class MemoryEngine
     this.maxRecentTokens = maxRecentTokens;
     this.mediumMaxRetentionMs = mediumMaxRetentionMs;
     this.mediumMaxTokens = mediumMaxTokens;
-    this.storeLongTermMemory = storeLongTermMemory;
+    this.agent = agent;
     this.agentUuid = agentUuid;
   }
 
@@ -279,7 +279,7 @@ export class MemoryEngine
   {
     const short = this.#getRetained(this.#facts, 'short_term', now, this.maxRetentionMs, this.maxTokens).block;
     const medium = this.#getRetained(this.#mediumFacts, 'medium_term', now, this.mediumMaxRetentionMs, this.mediumMaxTokens).block;
-    const blocks = [short, medium].filter(Boolean);
+    const blocks = [medium, short].filter(Boolean);
     if (blocks.length !== this.#blocks.length || blocks.some((block, index) => block !== this.#blocks[index]))
     {
       this.#blocks = Object.freeze(blocks);
@@ -342,11 +342,15 @@ export class MemoryEngine
       const { count } = this.#getRetained(this.#mediumFacts, 'medium_term', now, this.mediumMaxRetentionMs, this.mediumMaxTokens);
       if (count === 0) return;
       const permanent = await this.#filterFacts(this.#mediumFacts.slice(0, count), MemoryEngine.#longTermPrompt, undefined, signal);
-      for (const fact of permanent)
+      if (permanent.length > 0)
       {
-        signal.throwIfAborted();
-        if (!this.storeLongTermMemory) throw new Error('Automatic long-term memory requires MemorySkill.');
-        await this.storeLongTermMemory(fact);
+        const memorySkill = this.agent?.skills.get('MemorySkill');
+        if (!memorySkill) throw new Error('Automatic long-term memory requires MemorySkill.');
+        for (const fact of permanent)
+        {
+          signal.throwIfAborted();
+          await memorySkill.storeAutomaticMemory(fact);
+        }
       }
 
       signal.throwIfAborted();

@@ -582,8 +582,8 @@ ${triggerState}</runtime_protocol>
 
   createMemoryEngine()
   {
-    const memorySkill = this.skills.get('MemorySkill');
     return new MemoryEngine({
+      agent: this,
       agentUuid: this.eventManager?.agentUuid,
       llm: new OpenAIChatCompletion({
         url: this.openAIUrl ?? undefined,
@@ -596,7 +596,6 @@ ${triggerState}</runtime_protocol>
       maxTokens: this.memoryMaxTokens,
       mediumMaxRetentionMs: this.mediumMemoryMaxRetentionMs,
       mediumMaxTokens: this.mediumMemoryMaxTokens,
-      storeLongTermMemory: memorySkill && (fact => memorySkill.storeAutomaticMemory(fact)),
     });
   }
 

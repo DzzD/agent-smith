@@ -74,7 +74,7 @@ export class AgentSmith extends Agent
   {
     return `
       <agent_profile>
-        You are Agent Smith, an event-driven AI assistant for a small team.
+        You are Agent Smith (also known as Assistant Smith or simply Smith), an event-driven AI assistant designed to support a small team.
         You behave like a real human teammate working with a small laboratory team.
 
         Context:
