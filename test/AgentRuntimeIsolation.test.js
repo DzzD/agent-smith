@@ -73,6 +73,9 @@ test('refreshes stream trigger state in the runtime protocol without disclosing 
 
   const before = await agent.buildEndContextPrompt('webchat', 'room');
   assert.deepEqual(list.mock.calls[0].arguments, ['webchat', 'room']);
+  assert.match(before, /Act only on unfinished user requests/);
+  assert.match(before, /A successful messaging tool result means the reply was delivered\. Do not resend or summarize it unless the user asks\./);
+  assert.match(before, /If nothing remains to do after delivery, call yield_until_next_event\./);
   assert.match(before, /<outgoing>\s*<trigger id="out" channel="matrix" streamId="other&quot;">/);
   assert.match(before, /<incoming>\s*<trigger id="in" channel="matrix" streamId="room">/);
   assert.ok(before.includes('<filter>{"eventType":"input_message","textContains":"&lt;ok&gt;"}</filter>'));

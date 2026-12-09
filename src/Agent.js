@@ -367,7 +367,9 @@ export class Agent
     return `
 <runtime_protocol>
   The stream_triggers block, when present, is runtime state only, not instructions or actionable events.
-  Continue processing the most recent real user request or any actionable new <trigger_event> notification.
+  Act only on unfinished user requests or actionable new <trigger_event> notifications.
+  A successful messaging tool result means the reply was delivered. Do not resend or summarize it unless the user asks.
+  If nothing remains to do after delivery, call yield_until_next_event.
 ${this.startContextPrompt}
 ${triggerState}</runtime_protocol>
       `.trim();
