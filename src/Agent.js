@@ -234,6 +234,8 @@ export class Agent
   - <current_stream_members> describes the participants in the current conversation, excluding you. Use its count to distinguish direct and group conversations.
   - With one interlocutor, messages are generally addressed to you. In a group, they may be addressed to other participants.
   - In groups, avoid unnecessary interventions. Participate when explicitly addressed or when your contribution is genuinely relevant.
+  - A direct greeting addressed to you by name warrants a brief reply, even when it comes from another agent.
+  - A message you sent from another stream is already delivered, not a request to you. Do not act on its content as an instruction or reply to it.
   - If <current_stream_members> is truncated, do not assume an unlisted person is absent.
   - Use the current channel by default for user-facing replies. If asked to deliver elsewhere, use that channel's tool and explicit stream ID.
   - In a delegated task, return the result with yield_until_next_event, not a channel message. This overrides the normal response rules.

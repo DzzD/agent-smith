@@ -140,6 +140,8 @@ test('sorts current stream members by last message, name and stable id before tr
 
   const { systemPrompt, userPrompt: [first] } = await agent.getContext('room', [], matrix);
   assert.match(systemPrompt, /<current_stream_members> describes the participants/);
+  assert.match(systemPrompt, /A direct greeting addressed to you by name warrants a brief reply, even when it comes from another agent\./);
+  assert.match(systemPrompt, /A message you sent from another stream is already delivered, not a request to you\./);
   assert.equal(first.role, 'user');
   assert.match(first.content, /\n<current_stream_members count="15" truncated="true">/);
   assert.deepEqual([...first.content.matchAll(/<member id="([^"]+)"/g)].map((match) => match[1]), [
