@@ -17,6 +17,7 @@ import { TaskSkill } from 'agent-smith/skills/ext/TaskSkill';
 import { BrowserExtensionSkill } from 'agent-smith/skills/ext/BrowserExtensionSkill';
 import { MatrixSkill } from 'agent-smith/skills/ext/MatrixSkill';
 import { HttpSkill } from 'agent-smith/skills/ext/HttpSkill';
+import { YoutubeSkill } from 'agent-smith/skills/ext/YoutubeSkill';
 import { KrokiDiagramSkill } from 'agent-smith/skills/beta/KrokiDiagramSkill';
 import { TempFileManagerSkill } from 'agent-smith/skills/core/TempFileManagerSkill';
 import { MemorySkill } from 'agent-smith/skills/core/MemorySkill';
@@ -197,6 +198,11 @@ export class AgentSmith extends Agent
 
     /* Register utility skills */
     this.registerSkill(new HttpSkill(), { loadOnDemand: true });
+
+    if (env.SUPADATA_API_KEY)
+    {
+      this.registerSkill(new YoutubeSkill({ apiKey: env.SUPADATA_API_KEY }), { loadOnDemand: true });
+    }
 
     this.registerSkill(new BraveSearchSkill({
       apiKey: env.BRAVE_SEARCH_API_KEY,

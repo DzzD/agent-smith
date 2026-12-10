@@ -481,7 +481,7 @@ export class HttpSkill extends AgentSkill
     return form;
   }
 
-  async _fetch({ method, url, headers, body, bodyEncoding, bodyMode, formFields, files }, context = {})
+  async _fetch({ method, url, headers, body, bodyEncoding, bodyMode, formFields, files, redirect = 'follow', signal }, context = {})
   {
     const requestHeaders = this._buildRequestHeaders(headers);
     let requestBody = undefined;
@@ -505,7 +505,8 @@ export class HttpSkill extends AgentSkill
       method,
       headers: requestHeaders,
       body: requestBody,
-      redirect: 'follow',
+      redirect,
+      signal,
     });
 
     const contentType = response.headers.get('content-type') ?? '';
@@ -658,19 +659,14 @@ export class HttpSkill extends AgentSkill
     };
   }
 
+  async get({ url, headers, redirect, signal }, context = {})
+  {
+    return this._fetch({ method: 'GET', url, headers, redirect, signal }, context);
+  }
+
   async http_get(args, context = {})
   {
-    const result = await this._fetch({
-      method: 'GET',
-      url: args.url,
-      headers: args.headers,
-      body: null,
-      bodyEncoding: 'utf8',
-      bodyMode: 'raw',
-      formFields: null,
-      files: null,
-    }, context);
-
+    const result = await this.get({ url: args.url, headers: args.headers }, context);
     return this._handleResponse(result, args.outputMode, args.outputFileName, context);
   }
 

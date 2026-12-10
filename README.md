@@ -95,3 +95,17 @@ Loading does not change the system prompt or the declared tools. An on-demand sk
 Tool arguments are checked with JSON Schema 2020-12 (the default dialect of MCP 2025-11-25), including standard formats such as `uuid`. Validators are cached per parameter schema. Skills keep their existing execution and authorization checks.
 
 When validation identifies a bad parameter, the tool error names it and explains how to retry: supply a valid value for a required parameter, or omit an optional parameter if the schema allows it. Skill handlers can use `_invalidToolArgument(toolName, parameter, reason)` for checks performed during execution. Failures that do not identify a bad parameter keep their normal error message.
+
+## YouTube transcripts
+
+Set `SUPADATA_API_KEY` in the environment or the example's `examples/.env` to enable the on-demand `YoutubeSkill`. Leave it unset to disable the skill. For a custom agent, register `new YoutubeSkill({ apiKey })` with `{ loadOnDemand: true }`, and register `HttpSkill` and `TempFileManagerSkill`. `YoutubeSkill` uses the registered `HttpSkill` internally; it does not need to be loaded in the conversation.
+
+Load `YoutubeSkill` with `agent_skill_load`, then call `agent_skill_tool_call` with:
+
+```json
+{"toolName":"youtube_get_transcript","arguments":{"url":"https://youtu.be/dQw4w9WgXcQ","lang":"en"}}
+```
+
+`lang` is optional. If that caption language is unavailable, Supadata can return another one; `lang` in the result is the actual language, and `availableLangs` lists the available languages. The full `content` contains text segments with offsets and durations in milliseconds. When the result exceeds the agent's inline budget, read the complete JSON with `temp_file_read` using the returned `tempFileName` and follow `nextReadArguments` as needed.
+
+The tool uses [Supadata's native mode](https://docs.supadata.ai/get-transcript), which works within the free plan's credit and rate limits. It retrieves existing captions, including YouTube's automatically generated captions, and never starts paid AI transcription. Native requests consume Supadata credits, including requests for videos without captions. The tool reports missing captions, inaccessible videos, quota or rate limits, and other API failures without retrying in a different mode.
