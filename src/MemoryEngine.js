@@ -123,6 +123,19 @@ export class MemoryEngine
     this.recallMinimumScore = recallMinimumScore;
   }
 
+  getModelCallOptions()
+  {
+    return {
+      reasoning_effort: 'none',
+      allowed_openai_params: ['reasoning_effort'],
+    };
+  }
+
+  #generate(messages, signal)
+  {
+    return this.llm.generate({ ...this.getModelCallOptions(), messages, response_format: { type: 'json_object' }, signal });
+  }
+
   async start({ reset = false } = {})
   {
     if (this.#controller) return;
@@ -237,13 +250,10 @@ export class MemoryEngine
     const input = { recentMessages: messages, activeKeywords: [...state.keywords.values()] };
     const inputBudget = Math.min(this.maxRecentTokens, 1000);
     while (messages.length > 0 && this.estimateTokens(JSON.stringify(input)) > inputBudget) messages.shift();
-    const response = await this.llm.generate({
-      messages: [
-        { role: 'system', content: MemoryEngine.#memoryRecallPrompt },
-        { role: 'user', content: JSON.stringify(input) },
-      ],
-      response_format: { type: 'json_object' }, signal,
-    });
+    const response = await this.#generate([
+      { role: 'system', content: MemoryEngine.#memoryRecallPrompt },
+      { role: 'user', content: JSON.stringify(input) },
+    ], signal);
     if (signal.aborted || state.request !== request) return;
     const { keywords } = this.#parseResponse(response);
     if (!Array.isArray(keywords) || keywords.length > 12 || keywords.some(keyword => typeof keyword !== 'string' || keyword.length > 120))
@@ -413,13 +423,10 @@ export class MemoryEngine
       }
 
       signal.throwIfAborted();
-      const response = await this.llm.generate({
-        messages: [
-          { role: 'system', content: MemoryEngine.#prepareLongTermPrompt },
-          { role: 'user', content: JSON.stringify({ title, content }) },
-        ],
-        response_format: { type: 'json_object' }, signal,
-      });
+      const response = await this.#generate([
+        { role: 'system', content: MemoryEngine.#prepareLongTermPrompt },
+        { role: 'user', content: JSON.stringify({ title, content }) },
+      ], signal);
       signal.throwIfAborted();
       const prepared = this.#parseResponse(response);
       if (typeof prepared.title !== 'string' || !prepared.title.trim() || typeof prepared.description !== 'string' || !prepared.description.trim())
@@ -541,15 +548,11 @@ export class MemoryEngine
 
     const { block } = this.#getRetained(this.#facts, 'short_term', Date.now(), this.maxRetentionMs, this.maxTokens);
     const context = { shortTermMemory: block ?? MemoryEngine.#emptyBlock, recentEvents: history };
-    const response = await this.llm.generate({
-      messages: [
-        { role: 'system', content: MemoryEngine.#systemPrompt },
-        { role: 'user', content: JSON.stringify(context) },
-        { role: 'user', content: JSON.stringify({ event }) },
-      ],
-      response_format: { type: 'json_object' },
-      signal,
-    });
+    const response = await this.#generate([
+      { role: 'system', content: MemoryEngine.#systemPrompt },
+      { role: 'user', content: JSON.stringify(context) },
+      { role: 'user', content: JSON.stringify({ event }) },
+    ], signal);
 
     if (signal.aborted)
     {
@@ -616,13 +619,10 @@ export class MemoryEngine
     {
       signal.throwIfAborted();
       const batch = facts.slice(start, start + 20);
-      const response = await this.llm.generate({
-        messages: [
-          { role: 'system', content: prompt },
-          { role: 'user', content: JSON.stringify({ outgoing: batch.map(({ xml }, id) => ({ id, fact: xml })), retained }) },
-        ],
-        response_format: { type: 'json_object' }, signal,
-      });
+      const response = await this.#generate([
+        { role: 'system', content: prompt },
+        { role: 'user', content: JSON.stringify({ outgoing: batch.map(({ xml }, id) => ({ id, fact: xml })), retained }) },
+      ], signal);
       signal.throwIfAborted();
       const { keep } = this.#parseResponse(response);
       if (!Array.isArray(keep) || keep.some(id => !Number.isInteger(id) || id < 0 || id >= batch.length))

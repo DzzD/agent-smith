@@ -27,8 +27,11 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   const engine = new MemoryEngine({
     agentUuid: 'recall-agent', embeddingClient: { model: 'model', createEmbeddings: async () => ({ embeddings: [[1, 0]] }) },
     estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 160, recallMaxRecentMessages: 2,
-    llm: { async generate({ messages })
+    llm: { async generate({ messages, temperature, response_format: responseFormat, signal })
     {
+      assert.equal(temperature, 0.25);
+      assert.deepEqual(responseFormat, { type: 'json_object' });
+      assert.ok(signal instanceof AbortSignal);
       if (messages.length === 3) return { assistant_text: '{"fact":null}' };
       const input = JSON.parse(messages[1].content);
       recallInputs.push(input);
@@ -37,6 +40,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
       return { assistant_text: JSON.stringify({ keywords: choices.get(content) }) };
     } },
   });
+  t.mock.method(engine, 'getModelCallOptions', () => ({ temperature: 0.25 }));
   t.after(async () => { older.resolve(); await engine.stop(); });
   await engine.start();
   const agent = new Agent();
@@ -131,8 +135,9 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
     estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 10000, maxRecentEvents: 2, maxRecentTokens: 45,
   };
   const engine = new MemoryEngine({ ...options, llm: {
-    async generate({ messages, response_format: responseFormat, tools })
+    async generate(options)
     {
+      const { messages, response_format: responseFormat, reasoning_effort: reasoningEffort, allowed_openai_params: allowedParams } = options;
       const context = JSON.parse(messages[1].content);
       const target = JSON.parse(messages[2].content);
       assert.deepEqual(messages.map(({ role }) => role), ['system', 'user', 'user']);
@@ -140,7 +145,10 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
       assert.deepEqual(Object.keys(target), ['event']);
       assert.match(messages[0].content.trimStart(), /^You are a dedicated memory engine\b/);
       assert.deepEqual(responseFormat, { type: 'json_object' });
-      assert.equal(tools, undefined);
+      assert.equal(reasoningEffort, 'none');
+      assert.deepEqual(allowedParams, ['reasoning_effort']);
+      assert.ok(!Object.hasOwn(options, 'tools'));
+      assert.ok(!Object.hasOwn(options, 'tool_choice'));
       calls.push({ ...context, ...target });
       if (calls.length === 1)
       {
