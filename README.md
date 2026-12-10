@@ -82,10 +82,10 @@ The worker filters outgoing facts in batches, using separate prompts for promoti
 
 ## On-demand skills
 
-Register a skill with `agent.registerSkill(skill, { loadOnDemand: true })` to keep it out of the initial system prompt and tool list. The catalogue searches skill names, descriptions and statically available tool metadata. Use a description with specific keywords, such as `extract text from a PDF`.
+Every registered skill must have a non-empty `description`. Use specific keywords, such as `extract text from a PDF`. Register a skill with `agent.registerSkill(skill, { loadOnDemand: true })` to show only its name and description in the `<lazyload>` section of the system prompt. Loading returns the tool definitions and usage rules in the conversation without changing the declared tools.
 
-1. Call `agent_skill_search` with `{"query":"extract text from a PDF"}`.
-2. Call `agent_skill_load` with the exact `skillName` from the search results. Its response contains the skill prompt and complete tool definitions, including their parameter schemas.
+1. Find the skill in `<lazyload>`, or call `agent_skill_search` with `{"query":"extract text from a PDF"}` to search by skill and tool metadata.
+2. Call `agent_skill_load` with the exact `skillName`. Its response contains the skill prompt and complete tool definitions, including their parameter schemas.
 3. In the next tool round, call `agent_skill_tool_call` with the exact tool name and its argument object. For example: `{"toolName":"example_lookup","arguments":{"query":"annual report"}}`. Keep calling permanent tools directly.
 
 Call `agent_skill_search` with `{}` to list all on-demand skills in name order without loading them. Both listing and search return up to 20 skills per page, with descriptions capped at 400 characters each. If the response includes `nextOffset`, pass it as `offset` with the same `query` (or still omit `query` for listing). If `nextOffset` is absent, there are no more results.

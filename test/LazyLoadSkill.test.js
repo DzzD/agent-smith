@@ -85,6 +85,16 @@ test('uses the same full parameter schema for native and on-demand tools', async
   assert.deepEqual(skill.calls, [{ query: 'budget', streamId: 'room' }, { query: 'budget', streamId: 'room' }]);
 });
 
+test('rejects missing or blank descriptions at registration', () =>
+{
+  const agent = new Agent();
+  const skill = new AgentSkill();
+  assert.throws(() => agent.registerSkill(skill), /Skill "AgentSkill" requires a non-empty description/);
+  skill.description = '   ';
+  assert.throws(() => agent.registerSkill(skill, { loadOnDemand: true }), /requires a non-empty description/);
+  assert.equal(agent.skills.has(skill.name), false);
+});
+
 test('paginates catalogue listings and keyword searches without loading skills', async (t) =>
 {
   const agent = new Agent();
@@ -121,7 +131,7 @@ test('paginates catalogue listings and keyword searches without loading skills',
   assert.equal(load.mock.callCount(), 0);
 });
 
-test('discovers skills and redirects provider calls without changing the system prompt or declared tools', async (t) =>
+test('lists on-demand skill metadata and redirects provider calls without changing declared tools', async (t) =>
 {
   const agent = new Agent({ openAIModel: 'configured-model' });
   const skill = new ReportSkill();
@@ -134,7 +144,9 @@ test('discovers skills and redirects provider calls without changing the system 
   t.mock.method(events, 'buildStreamEventsPrompt', async (source) => events.buildEventsPrompt(agent.getInputBySource(source).events));
   const initial = await agent.getContext(streamId, [], webchat);
   const declared = agent.buildModelTools(initial.loadedSkillNames, streamId);
+  skill.description += ' Matches A & B < C.';
   agent.registerSkill(skill, { loadOnDemand: true });
+  const { systemPrompt } = await agent.getContext(streamId, [], webchat);
   const warn = t.mock.method(console, 'warn', () => {});
   const originalArgs = { query: 'budget', period: [2025, 'annual'] };
   const replies = [
@@ -160,8 +172,12 @@ test('discovers skills and redirects provider calls without changing the system 
   await agent.runTask({ agentInput: webchat, streamId });
   assert.equal(replies.length, 0);
   assert.doesNotMatch(initial.systemPrompt, /ReportSkill|archived financial reports|authorized report details/);
+  const catalogue = systemPrompt.match(/<lazyload>[\s\S]*?<\/lazyload>/)?.[0] ?? '';
+  assert.match(catalogue, /^<lazyload>\s*<skill name="ReportSkill">Looks up archived financial reports\. Matches A &amp; B &lt; C\.<\/skill>\s*<\/lazyload>$/);
+  assert.doesNotMatch(catalogue, /example_lookup|<functions>|<rules>/);
+  assert.doesNotMatch(systemPrompt, /Return only authorized report details/);
   assert.deepEqual(requests.map(({ instructions, tools }) => ({ instructions, tools })),
-    Array.from({ length: 6 }, () => ({ instructions: initial.systemPrompt, tools: declared })));
+    Array.from({ length: 6 }, () => ({ instructions: systemPrompt, tools: declared })));
   const declaredNames = declared.map(({ function: tool }) => tool.name);
   assert.ok(declaredNames.includes('agent_skill_load'));
   assert.ok(!declaredNames.includes('load_skill'));

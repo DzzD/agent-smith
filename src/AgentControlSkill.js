@@ -11,6 +11,7 @@ export class AgentControlSkill extends AgentSkill
   {
     super();
 
+    this.description = 'Finishes the current turn and waits for the next input event, optionally returning a result to a parent task.';
     this.tools = [
       {
         type: 'function',

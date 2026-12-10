@@ -11,7 +11,7 @@ import { AgentSkill } from '../../AgentSkill.js';
 
 export class KnowledgeSkill extends AgentSkill
 {
-  constructor({ fileUrl, description })
+  constructor({ fileUrl, description = 'Provides reference knowledge from a local document.' })
   {
     super();
 

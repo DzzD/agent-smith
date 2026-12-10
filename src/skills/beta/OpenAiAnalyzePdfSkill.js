@@ -13,6 +13,7 @@ export class OpenAiAnalyzePdfSkill extends AgentSkill
   {
     super();
 
+    this.description = 'Analyzes a PDF stored in TempFileManagerSkill and answers questions about its contents using OpenAI.';
     this.openAIClient = new OpenAIChatCompletion({
       url,
       apiKey,

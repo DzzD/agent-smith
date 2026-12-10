@@ -601,6 +601,11 @@ ${triggerState}</runtime_protocol>
 
   registerSkill(skill, { active = true, loadOnDemand = null } = {})
   {
+    if (typeof skill.description !== 'string' || !skill.description.trim())
+    {
+      throw new Error(`Skill "${skill.name}" requires a non-empty description.`);
+    }
+
     skill.agent = this;
 
     const resolvedLoadOnDemand = typeof loadOnDemand === 'boolean' ? loadOnDemand : active === false;
@@ -1253,16 +1258,24 @@ ${triggerState}</runtime_protocol>
 
   buildSkillsPrompt(streamId = undefined)
   {
-    const skills = [...this.skills.values()].filter((skill) => !this.isSkillLoadOnDemand(skill));
-
-    if (!skills.length)
-    {
-      return '';
-    }
-
-    const entries = skills
+    const skills = [...this.skills.values()];
+    const entries = skills.filter((skill) => !this.isSkillLoadOnDemand(skill))
       .map((skill) => skill.buildSkillNode?.({ streamId }))
       .filter((entry) => Boolean(entry?.trim()));
+    const lazySkills = skills.filter((skill) => this.isSkillLoadOnDemand(skill))
+      .sort((left, right) => left.name.localeCompare(right.name));
+
+    if (lazySkills.length)
+    {
+      entries.push('  <lazyload>');
+      for (const skill of lazySkills)
+      {
+        const name = AgentUtils.escapeXmlAttribute(skill.name);
+        const description = AgentUtils.formatMultilineText(skill.description);
+        entries.push(`    <skill name="${name}">${description}</skill>`);
+      }
+      entries.push('  </lazyload>');
+    }
 
     if (!entries.length)
     {

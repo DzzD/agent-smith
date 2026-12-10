@@ -9,7 +9,7 @@ import YAML from 'yaml';
 
 export class OpenApiSkill extends AgentSkill
 {
-  constructor({ id, description, specUrl, apiBaseUrl = null } = {})
+  constructor({ id, description = 'Lists and describes endpoints from an OpenAPI specification.', specUrl, apiBaseUrl = null } = {})
   {
     super();
 

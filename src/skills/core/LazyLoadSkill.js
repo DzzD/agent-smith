@@ -77,7 +77,8 @@ export class LazyLoadSkill extends AgentSkill
   {
     return `
 Rules:
-- If no declared tool meets the need, call agent_skill_search, then pass an exact result name to agent_skill_load.
+- If no declared tool meets the need, look in the <lazyload> catalogue and pass the exact skill name to agent_skill_load.
+- If the catalogue does not clearly identify a match, use agent_skill_search to search skill and tool metadata.
 - To list all on-demand skills, call agent_skill_search without a query. Pass nextOffset as offset to continue any listing or search.
 - In the next tool round after agent_skill_load returns, follow its prompt and use its tool definitions to build the arguments.
 - Never call an on-demand skill tool directly, even if its prompt says to do so. Always use agent_skill_tool_call.

@@ -17,6 +17,7 @@ export class AgentContextSkill extends AgentSkill
   {
     super();
 
+    this.description = 'Reads conversation history, searches persisted stream events, and retrieves files from other agent streams.';
     this.embeddingModel = model;
     this.embeddingClient = url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null;
     this.tools = [

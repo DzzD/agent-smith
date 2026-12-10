@@ -12,6 +12,8 @@ export class AgentSkill
   static #validator = addFormats(new Ajv2020({ strict: false, strictNumbers: true, ownProperties: true, addUsedSchema: false }));
   static #compiledSchemas = new WeakMap();
 
+  description = '';
+
   constructor()
   {
     this.agent = null;

@@ -32,6 +32,7 @@ class CostTestSkill extends AgentSkill
   constructor(result)
   {
     super();
+    this.description = 'Returns a test result with optional cost metadata.';
     this.result = result;
     this.tools = [{
       type: 'function',
