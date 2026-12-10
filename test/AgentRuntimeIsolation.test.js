@@ -170,8 +170,10 @@ test('uses the agent subclass overrides for the stream members prompt and volati
     }
   }
 
-  const { systemPrompt, userPrompt: [members] } = await new CustomAgent().getContext('room', [], input);
-  assert.match(systemPrompt, /appends volatile blocks with the user role/);
+  const { systemPrompt, userPrompt } = await new CustomAgent().getContext('room', [], input);
+  const [members] = userPrompt;
+  assert.match(systemPrompt, /The <runtime_state> block uses the system role\. Other volatile blocks use the user role\./);
+  assert.equal(userPrompt.at(-1).role, 'system');
   assert.deepEqual(members, { role: 'user', content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${membersPrompt}` });
 });
 

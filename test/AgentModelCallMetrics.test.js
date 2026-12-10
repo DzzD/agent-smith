@@ -77,6 +77,7 @@ test('exposes runtime state from the previous successful model call in the same 
 {
   const agent = new Agent({ openAIModel: 'configured-model', maxContextSize: 20_000 });
   agent.volatileMessageRole = 'system';
+  agent.runtimeStateMessageRole = 'user';
   const agentInput = {
     source: 'webchat', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent: async () => {}, getStreamUsers: async () => [],
   };
@@ -111,8 +112,8 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(doneLog, /duration=\d+ms \| http=500ms \| TTFT=100ms \| outputSpeed=200\.00 tokens\/s/);
   assert.match(doneLog, /promptTokens=2000 \| cachedTokens=1500 \| promptCache=75\.0% \| outputTokens=80/);
   const [firstRequest] = generate.mock.calls[0].arguments;
-  assert.match(firstRequest.instructions, /appends volatile blocks with the system role/);
-  assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'system']);
+  assert.match(firstRequest.instructions, /The <runtime_state> block uses the user role\. Other volatile blocks use the system role\./);
+  assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'user']);
   assert.match(firstRequest.input.at(-1).content, /<requested_model>configured-model<\/requested_model>/);
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
   assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
