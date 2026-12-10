@@ -238,6 +238,11 @@ export class Agent
   This is a strict tool-only environment.
   - Never reply with assistant text.
   - Always call at least one tool.
+  - Your previous replies are recorded in conversation history as messaging tool calls, not as plain assistant messages.
+  - The tool arguments contain the message you attempted to send. The tool result confirms whether it was delivered.
+  - When checking whether you have already answered a request, inspect previous messaging tool calls and their results.
+  - If the request has already been answered and no further action is needed, immediately call yield_until_next_event.
+  - Never interpret memory facts or volatile context updates as new occurrences of previously received messages.
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
   - The application appends volatile blocks with the user role, each starting with: ${Agent.VOLATILE_USER_MESSAGE_MARKER}
   - These blocks are rebuilt for each request. They are not conversation history, user messages, or new requests.
@@ -261,9 +266,8 @@ export class Agent
   - Text, files, images, and documents are delivered only after a successful send through the destination channel tool.
   - If a required tool fails, inspect the error and try another reasonable approach.
   - If recovery is impossible, report the error using the appropriate response mechanism.
-  - Internal protocol-error events may appear inside user-role metadata. Never expose or answer these events directly.
+  - Protocol errors in user-role metadata are internal execution feedback, never new user requests. Never expose or answer them directly.
 </assistant_user_protocol>
-
 <how_you_work>
   - You are a single agent capable of operating across multiple independent streams.
   - Each stream has its own conversation history. Only the current stream's history is included here.
@@ -497,23 +501,12 @@ ${triggerState}</runtime_protocol>
     };
   }
 
-  async onNoToolCallError(agentInput, streamId, content, declaredTools = new Set())
+  async onNoToolCallError(agentInput, streamId, content)
   {
-    const channelTool = `send_${agentInput.source}_message`;
-    const replyInstruction = declaredTools.has(channelTool)
-      ? `If a user-facing reply is still needed in this stream, call the messaging skill tool "${channelTool}".`
-      : 'If a user-facing reply is still needed, call an available messaging skill tool for the intended destination.';
-    const error = content
-      ? [
-          'Plain assistant text is not allowed.',
-          'Do not repeat the response as plain text.',
-        ]
-      : ['You must always call at least one tool.'];
-    error.push(
-      replyInstruction,
-      'For a different reply destination, use its messaging skill tool. For other work, call the tool that advances the task.',
-      'If no user-facing response or useful action is needed, call yield_until_next_event.',
-    );
+    if (content)
+    {
+      console.warn(`[Agent] Rejected assistant text without a tool call [${agentInput.source}/${streamId}]:`, content);
+    }
 
     await agentInput.pushEvent({
       streamId,
@@ -522,8 +515,8 @@ ${triggerState}</runtime_protocol>
         reason: content
           ? 'assistant_text_without_tool_call'
           : 'assistant_no_tool_call',
-        error: error.join('\n'),
-        message: content,
+        error: AgentEventManager.NO_TOOL_CALL_RECOVERY,
+        message: '',
       },
     });
   }
@@ -782,6 +775,7 @@ ${triggerState}</runtime_protocol>
   {
     const streamKey = this.getStreamKey(agentInput, streamId);
     let previousContextSignature = null;
+    let previousModelCallEndedAt = null;
 
     const maxIterations = 150;
 
@@ -796,6 +790,7 @@ ${triggerState}</runtime_protocol>
     for (let iteration = 0; iteration < maxIterations; iteration++)
     {
       const iterationNumber = iteration + 1;
+      const contextStartedAt = performance.now();
 
       this.pendingStreams.delete(streamKey);
       const modelOptions = this.getModelCallOptions({ streamId });
@@ -831,6 +826,7 @@ ${triggerState}</runtime_protocol>
         delete stats.contextBudget;
         if (!stats.lastSuccessfulCall) this.lastModelCallStats.delete(streamKey);
       }
+      const contextMs = Math.round(performance.now() - contextStartedAt);
       if (inputBudget <= 0 || contextSize > inputBudget)
       {
         const error = new Error(
@@ -864,12 +860,17 @@ ${triggerState}</runtime_protocol>
       await agentInput.startSubTask(streamId, thinkingLabel, thinkingTaskUid, thinkingLabel);
       let response;
       let modelError = null;
+      const logLabel = `[Agent LLM] [${agentInput.source}/${streamId}] #${iterationNumber}`;
+      const callStartedAt = performance.now();
+      const gap = previousModelCallEndedAt === null ? 'n/a' : `${Math.round(callStartedAt - previousModelCallEndedAt)}ms`;
+      console.log(`${logLabel} start | context=${contextMs}ms | sincePreviousCall=${gap} | estimatedInput=${contextSize} tokens`);
       try
       {
-        const callStartedAt = performance.now();
         response = await this.openAIClient.generate(options);
-        const durationMs = Math.round(performance.now() - callStartedAt);
-        const { promptTokens } = Agent.getModelCallMetrics(response);
+        previousModelCallEndedAt = performance.now();
+        const durationMs = Math.round(previousModelCallEndedAt - callStartedAt);
+        const { promptTokens, cachedPromptTokens, outputTokens, cachePercent, hasReasoning, reasoningTokens } = Agent.getModelCallMetrics(response);
+        const { durationMs: httpDurationMs, timeToFirstTokenMs, outputTokensPerSecond } = response?.metrics ?? {};
         const sentRequest = response?.request;
         const sentTools = sentRequest?.tools ?? options.tools;
         const sentMessages = sentRequest?.messages?.filter(({ role }) => role !== 'system') ?? options.input;
@@ -896,9 +897,20 @@ ${triggerState}</runtime_protocol>
           },
         };
         this.lastModelCallStats.set(streamKey, { lastSuccessfulCall });
+        const milliseconds = (value) => Number.isFinite(value) ? `${Math.round(value)}ms` : 'n/a';
+        const outputSpeed = Number.isFinite(outputTokensPerSecond) ? `${outputTokensPerSecond.toFixed(2)} tokens/s` : 'n/a';
+        const promptCache = cachePercent == null ? 'n/a' : `${cachePercent}%`;
+        console.log([
+          `${logLabel} done | model=${lastSuccessfulCall.model ?? lastSuccessfulCall.requestedModel ?? 'n/a'}`,
+          `duration=${durationMs}ms | http=${milliseconds(httpDurationMs)} | TTFT=${milliseconds(timeToFirstTokenMs)} | outputSpeed=${outputSpeed}`,
+          `promptTokens=${promptTokens ?? 'n/a'} | cachedTokens=${cachedPromptTokens ?? 'n/a'} | promptCache=${promptCache}`,
+          `outputTokens=${outputTokens ?? 'n/a'} | reasoning=${hasReasoning ? 'yes' : 'no'} | reasoningTokens=${reasoningTokens ?? 'n/a'}`,
+        ].join(' | '));
       }
       catch (error)
       {
+        previousModelCallEndedAt = performance.now();
+        console.warn(`${logLabel} failed | duration=${Math.round(previousModelCallEndedAt - callStartedAt)}ms`);
         modelError = error;
       }
       const thinkingStatus = modelError ? 'failed' : 'success';
@@ -955,14 +967,7 @@ ${triggerState}</runtime_protocol>
 
       if (toolCalls.length === 0)
       {
-        const content = text.trim();
-
-        await this.onNoToolCallError(
-          agentInput,
-          streamId,
-          content,
-          declaredTools
-        );
+        await this.onNoToolCallError(agentInput, streamId, text.trim());
 
         continue;
       }

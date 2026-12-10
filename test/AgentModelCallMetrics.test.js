@@ -83,6 +83,7 @@ test('exposes runtime state from the previous successful model call in the same 
   t.mock.method(agent, 'buildInputStreamPrompt', () => '');
   t.mock.method(agent, 'buildStreamEventsPrompt', async () => [{ role: 'user', content: 'What model are you using?' }]);
   t.mock.method(agent.triggerManager, 'listActiveForStream', async () => []);
+  const log = t.mock.method(console, 'log', () => {});
   agent.openAIClient = agent.createOpenAIClient();
   agent.memoryEngine = {
     getMemoryBlocks: () => ['<medium_term>\n<fact>Retained fact</fact>\n</medium_term>', '<short_term>\n<fact>Recent fact</fact>\n</short_term>'],
@@ -90,7 +91,11 @@ test('exposes runtime state from the previous successful model call in the same 
       ? '<long_term_memory_index>\n  <memory uuid="atlas">Atlas\n  Notes</memory>\n</long_term_memory_index>' : undefined,
   };
   const generate = t.mock.method(agent.openAIClient, 'generate', async (options) => ({
-    ...(generate.mock.callCount() === 0 ? { model: 'served<&>', usage: { prompt_tokens: 2_000 } } : {}),
+    ...(generate.mock.callCount() === 0 ? {
+      model: 'served<&>',
+      usage: { prompt_tokens: 2_000, prompt_tokens_details: { cached_tokens: 1_500 }, completion_tokens: 80 },
+      metrics: { durationMs: 500, timeToFirstTokenMs: 100, outputTokensPerSecond: 200 },
+    } : {}),
     request: agent.openAIClient.buildRequest(options),
     choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }],
   }));
@@ -98,6 +103,10 @@ test('exposes runtime state from the previous successful model call in the same 
   await agent.runTask(args);
   const streamKey = agent.getStreamKey(agentInput, 'room');
   assert.equal(agent.lastModelCallStats.get(streamKey).lastSuccessfulCall.promptTokens, 2_000);
+  const [startLog, doneLog] = log.mock.calls.map(({ arguments: [line] }) => line);
+  assert.match(startLog, /\[webchat\/room\] #1 start \| context=\d+ms \| sincePreviousCall=n\/a \| estimatedInput=\d+ tokens/);
+  assert.match(doneLog, /duration=\d+ms \| http=500ms \| TTFT=100ms \| outputSpeed=200\.00 tokens\/s/);
+  assert.match(doneLog, /promptTokens=2000 \| cachedTokens=1500 \| promptCache=75\.0% \| outputTokens=80/);
   const [firstRequest] = generate.mock.calls[0].arguments;
   assert.match(firstRequest.input.at(-1).content, /<requested_model>configured-model<\/requested_model>/);
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
@@ -123,6 +132,7 @@ test('exposes runtime state from the previous successful model call in the same 
 
   agent.memoryEngine = null;
   await agent.runTask(args);
+  assert.match(log.mock.calls[3].arguments[0], /http=n\/a \| TTFT=n\/a .*promptCache=n\/a/);
   const [secondRequest] = generate.mock.calls[1].arguments;
   const state = secondRequest.input.at(-1).content;
   assert.match(state, /<reported_model>served&lt;&amp;&gt;<\/reported_model>/);
@@ -156,6 +166,38 @@ test('exposes runtime state from the previous successful model call in the same 
   await agent.stop();
   assert.equal(agent.lastModelCallStats.size, 0);
   assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<last_successful_call/);
+});
+
+test('separates time between model calls from time spent in the model', async (t) =>
+{
+  const agent = new Agent();
+  const agentInput = { source: 'test', startSubTask: async () => {}, endSubTask: async () => {} };
+  let now = 0;
+  let iteration = 0;
+  const log = t.mock.method(console, 'log', () => {});
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(agent, 'getContext', async () =>
+  {
+    now += 300;
+    const userPrompt = [{ role: 'user', content: `iteration ${++iteration}` }];
+    return { systemPrompt: 'system', userPrompt, streamEventsPrompt: userPrompt, loadedSkillNames: new Set() };
+  });
+  agent.openAIClient = agent.createOpenAIClient();
+  t.mock.method(agent.openAIClient, 'generate', async () =>
+  {
+    now += 1_000;
+    return { choices: [{ message: { tool_calls: [{ id: 'call', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }] };
+  });
+  t.mock.method(agent, 'executeToolCalls', async () =>
+  {
+    now += 60_000;
+    return iteration === 1 ? [] : [{ result: { controlAction: 'yield' } }];
+  });
+
+  await agent.runTask({ agentInput, streamId: 'room' });
+  const lines = log.mock.calls.map(({ arguments: [line] }) => line);
+  assert.match(lines[2], /#2 start \| context=300ms \| sincePreviousCall=60300ms/);
+  assert.match(lines[3], /#2 done .*duration=1000ms/);
 });
 
 test('compresses the complete request, including its closing instruction, before sending it', async (t) =>

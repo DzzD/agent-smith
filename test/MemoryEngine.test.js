@@ -610,7 +610,8 @@ test('Agent includes current members and shared memory in the request budget wit
   await matrix.endTask('first');
   assert.equal(generateMain.mock.callCount(), 1);
   assert.equal(debug.mock.callCount(), 0);
-  assert.equal(log.mock.callCount(), 0);
+  assert.deepEqual(log.mock.calls.map(({ arguments: [line] }) => line.match(/^\[Agent LLM\] \[matrix\/first\] #1 (start|done)/)?.[1]),
+    ['start', 'done']);
   assert.deepEqual(saved.map(({ type }) => type), ['input_message', 'output_message', 'tool_result', 'output_message', 'input_message', 'input_message']);
   assert.doesNotMatch(JSON.stringify(saved), /<memory>|<current_stream_members|<runtime_state>/);
   assert.doesNotMatch(JSON.stringify(memoryRequests), /<current_stream_members|<runtime_state>/);

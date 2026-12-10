@@ -16,6 +16,11 @@ import { DbQueryAgentStream } from './app/db/queries/DbQueryAgentStream.js';
 export class AgentEventManager
 {
   static TRIGGER_EVENT_TYPE = 'trigger_event';
+  static NO_TOOL_CALL_RECOVERY = [
+    'Your previous output was rejected because it contained no tool call.',
+    'If the task is complete or a reply has already been delivered and no further action is needed, call yield_until_next_event.',
+    'Otherwise, call the appropriate tool to continue the task.',
+  ].join('\n');
 
   constructor(agent)
   {
@@ -664,7 +669,8 @@ export class AgentEventManager
       {
         const data = event.data || {};
         const reason = AgentUtils.escapeXmlAttribute(data.reason || 'unknown');
-        const protocolErrorText = [
+        const rejectedOutput = data.reason === 'assistant_text_without_tool_call' || data.reason === 'assistant_no_tool_call';
+        const protocolErrorText = rejectedOutput ? AgentEventManager.NO_TOOL_CALL_RECOVERY : [
           typeof data.error === 'string' ? data.error.trim() : '',
           typeof data.message === 'string' ? data.message.trim() : '',
         ].filter(Boolean).join('\n\n');

@@ -36,31 +36,36 @@ test('keeps WebChat send error messages in the agent prompt', () =>
   });
 });
 
-test('plain text protocol error names the declared messaging skill tool for the current channel', async (contextTest) =>
+const noToolCallRecovery = [
+  'Your previous output was rejected because it contained no tool call.',
+  'If the task is complete or a reply has already been delivered and no further action is needed, call yield_until_next_event.',
+  'Otherwise, call the appropriate tool to continue the task.',
+].join('\n');
+
+test('logs rejected assistant text without reinjecting it into the prompt', async (contextTest) =>
 {
   const agent = new Agent();
   const pushEvent = contextTest.mock.fn();
-  const declaredTools = new Set(['send_webchat_message', 'send_matrix_message']);
-  await agent.onNoToolCallError({ source: 'webchat', pushEvent }, 'room', 'The report is ready.', declaredTools);
+  const warn = contextTest.mock.method(console, 'warn', () => {});
+  const rejectedText = 'The report is ready.';
+  await agent.onNoToolCallError({ source: 'webchat', pushEvent }, 'room', rejectedText);
 
   const [event] = pushEvent.mock.calls[0].arguments;
-  const [message] = agent.createEventManager().buildEventsPrompt([event]);
+  const legacyEvent = { ...event, data: { ...event.data, error: 'Call send_webchat_message.', message: rejectedText } };
+  const messages = agent.createEventManager().buildEventsPrompt([event, legacyEvent]);
   assert.equal(event.streamId, 'room');
-  assert.match(message.content, /reason="assistant_text_without_tool_call"/);
-  assert.match(message.content, /messaging skill tool "send_webchat_message"/);
-  assert.match(message.content, /The report is ready\./);
-  assert.match(message.content, /yield_until_next_event/);
-  assert.doesNotMatch(message.content, /send_matrix_message/);
+  assert.equal(event.data.message, '');
+  assert.equal(warn.mock.calls[0].arguments[1], rejectedText);
+  const feedback = `<protocol_error reason="assistant_text_without_tool_call">\n${noToolCallRecovery}\n</protocol_error>`;
+  assert.deepEqual(messages, [{ role: 'user', content: feedback }, { role: 'user', content: feedback }]);
 });
 
-test('missing tool call does not recommend an undeclared tool for the current channel', async (contextTest) =>
+test('empty output uses the same recovery instructions without suggesting a messaging tool', async (contextTest) =>
 {
   const agent = new Agent();
   const pushEvent = contextTest.mock.fn();
-  await agent.onNoToolCallError({ source: 'matrix', pushEvent }, 'room', '', new Set(['send_webchat_message']));
+  await agent.onNoToolCallError({ source: 'matrix', pushEvent }, 'room', '');
 
   const [{ data }] = pushEvent.mock.calls[0].arguments;
-  assert.equal(data.reason, 'assistant_no_tool_call');
-  assert.match(data.error, /available messaging skill tool for the intended destination/);
-  assert.doesNotMatch(data.error, /send_matrix_message|send_webchat_message/);
+  assert.deepEqual(data, { reason: 'assistant_no_tool_call', error: noToolCallRecovery, message: '' });
 });
