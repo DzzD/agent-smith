@@ -114,7 +114,7 @@ test('exposes runtime state from the previous successful model call in the same 
   const [firstRequest] = generate.mock.calls[0].arguments;
   assert.match(firstRequest.instructions, /The <runtime_state> block uses the user role\. Other volatile blocks use the system role\./);
   assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'user']);
-  assert.match(firstRequest.input.at(-1).content, /<requested_model>configured-model<\/requested_model>/);
+  assert.match(firstRequest.input.at(-1).content, /<requested_model>deepseek-v4\.1-flash-scw<\/requested_model>/);
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
   assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
   assert.doesNotMatch(firstRequest.input.at(-1).content, /<last_successful_call/);
@@ -148,7 +148,8 @@ test('exposes runtime state from the previous successful model call in the same 
   {
     assert.match(state, new RegExp(`<${name} tokens="[1-9]\\d*" percent_of_limit="\\d+\\.\\d"`));
   }
-  const [instructions, ...sentMessages] = agent.openAIClient.buildRequest(firstRequest).messages;
+  const { model, messages: [instructions, ...sentMessages] } = agent.openAIClient.buildRequest(firstRequest);
+  assert.equal(model, 'deepseek-v4.1-flash-scw');
   assert.deepEqual(instructions, { role: 'system', content: firstRequest.instructions });
   assert.deepEqual(sentMessages, firstRequest.input);
   const messagesWithoutMemory = sentMessages.filter(({ content }) => !content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`));
