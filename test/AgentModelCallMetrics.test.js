@@ -76,7 +76,10 @@ test('Agent propagates the chat completion streaming option', () =>
 test('exposes runtime state from the previous successful model call in the same stream', async (t) =>
 {
   const agent = new Agent({ openAIModel: 'configured-model', maxContextSize: 20_000 });
-  const agentInput = { source: 'webchat', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent: async () => {} };
+  agent.volatileMessageRole = 'system';
+  const agentInput = {
+    source: 'webchat', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent: async () => {}, getStreamUsers: async () => [],
+  };
   const otherInput = { ...agentInput, source: 'matrix' };
   const skillsPrompt = '<skills>Test capability</skills>';
   t.mock.method(agent, 'buildSkillsPrompt', () => skillsPrompt);
@@ -108,6 +111,8 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(doneLog, /duration=\d+ms \| http=500ms \| TTFT=100ms \| outputSpeed=200\.00 tokens\/s/);
   assert.match(doneLog, /promptTokens=2000 \| cachedTokens=1500 \| promptCache=75\.0% \| outputTokens=80/);
   const [firstRequest] = generate.mock.calls[0].arguments;
+  assert.match(firstRequest.instructions, /appends volatile blocks with the system role/);
+  assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'system']);
   assert.match(firstRequest.input.at(-1).content, /<requested_model>configured-model<\/requested_model>/);
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
   assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
@@ -142,7 +147,9 @@ test('exposes runtime state from the previous successful model call in the same 
   {
     assert.match(state, new RegExp(`<${name} tokens="[1-9]\\d*" percent_of_limit="\\d+\\.\\d"`));
   }
-  const sentMessages = agent.openAIClient.buildRequest(firstRequest).messages.filter(({ role }) => role !== 'system');
+  const [instructions, ...sentMessages] = agent.openAIClient.buildRequest(firstRequest).messages;
+  assert.deepEqual(instructions, { role: 'system', content: firstRequest.instructions });
+  assert.deepEqual(sentMessages, firstRequest.input);
   const messagesWithoutMemory = sentMessages.filter(({ content }) => !content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`));
   assert.equal(messagesWithoutMemory.length, sentMessages.length - 1);
   const messagesChars = JSON.stringify(messagesWithoutMemory).length;
@@ -241,6 +248,27 @@ test('compresses the complete request, including its closing instruction, before
   assert.equal(generate.mock.callCount(), 1);
 });
 
+test('ends the turn after a blank response with no tool calls', async (t) =>
+{
+  const agent = new Agent();
+  const pushEvent = t.mock.fn(async () => {});
+  const agentInput = { source: 'test', startSubTask: async () => {}, endSubTask: async () => {}, pushEvent };
+  const warn = t.mock.method(console, 'warn', () => {});
+  t.mock.method(agent, 'getContext', async () => ({
+    systemPrompt: 'system',
+    userPrompt: [{ role: 'user', content: 'request' }],
+    loadedSkillNames: new Set(),
+  }));
+  agent.openAIClient = agent.createOpenAIClient();
+  const generate = t.mock.method(agent.openAIClient, 'generate', async () => ({ assistant_text: ' \n ', choices: [] }));
+
+  await agent.runTask({ agentInput, streamId: 'room' });
+
+  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(pushEvent.mock.calls[0].arguments[0].data.reason, 'assistant_no_tool_call');
+});
+
 test('does not treat a refreshed closing instruction as conversation progress', async (t) =>
 {
   const agent = new Agent();
@@ -256,7 +284,7 @@ test('does not treat a refreshed closing instruction as conversation progress', 
   const generate = t.mock.method(agent.openAIClient, 'generate', async () =>
   {
     assert.equal(iteration, 1);
-    return { choices: [] };
+    return { assistant_text: 'Text without a tool call.', choices: [] };
   });
 
   await assert.rejects(agent.runTask({ agentInput, streamId: 'room' }), /Context did not change between iterations/);

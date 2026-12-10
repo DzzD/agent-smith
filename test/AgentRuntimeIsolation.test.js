@@ -142,7 +142,7 @@ test('sorts current stream members by last message, name and stable id before tr
   assert.match(systemPrompt, /<current_stream_members> describes the participants/);
   assert.match(systemPrompt, /A direct greeting addressed to you by name warrants a brief reply, even when it comes from another agent\./);
   assert.match(systemPrompt, /A message you sent from another stream is already delivered, not a request to you\./);
-  assert.equal(first.role, 'user');
+  assert.equal(first.role, 'system');
   assert.match(first.content, /\n<current_stream_members count="15" truncated="true">/);
   assert.deepEqual([...first.content.matchAll(/<member id="([^"]+)"/g)].map((match) => match[1]), [
     'z', 'a&amp;&quot;', 'b', 'same-1', 'same-2', 'extra-0', 'extra-1', 'extra-2', 'extra-3', 'extra-4',
@@ -154,12 +154,14 @@ test('sorts current stream members by last message, name and stable id before tr
   assert.match((await agent.getContext('room', [], webchat)).userPrompt[0].content, /count="0" truncated="false"/);
 });
 
-test('uses the agent subclass override to build the stream members prompt', async () =>
+test('uses the agent subclass overrides for the stream members prompt and volatile role', async () =>
 {
   const input = { source: 'matrix', buildStreamPrompt: () => '' };
   const membersPrompt = '<current_stream_members count="0" truncated="false"></current_stream_members>';
   class CustomAgent extends Agent
   {
+    volatileMessageRole = 'user';
+
     async buildStreamMembersPrompt(agentInput, streamId)
     {
       assert.equal(agentInput, input);
@@ -168,7 +170,8 @@ test('uses the agent subclass override to build the stream members prompt', asyn
     }
   }
 
-  const { userPrompt: [members] } = await new CustomAgent().getContext('room', [], input);
+  const { systemPrompt, userPrompt: [members] } = await new CustomAgent().getContext('room', [], input);
+  assert.match(systemPrompt, /appends volatile blocks with the user role/);
   assert.deepEqual(members, { role: 'user', content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${membersPrompt}` });
 });
 

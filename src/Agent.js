@@ -21,6 +21,7 @@ export class Agent
   static GLOBAL_STREAM_ID = '__global__';
   static VOLATILE_USER_MESSAGE_MARKER = 'This message is a system-generated volatile block.';
 
+  volatileMessageRole = 'system';
   lastModelCallStats = new Map();
 
   static getModelCallMetrics(response)
@@ -233,18 +234,22 @@ export class Agent
 
   get startContextPrompt()
   {
+    const volatileRole = AgentUtils.escapeXmlText(this.volatileMessageRole);
     return `
-<assistant_user_protocol>
+<assistant_protocol>
   This is a strict tool-only environment.
   - Never reply with assistant text.
   - Always call at least one tool.
+  - Your agent name is "${AgentUtils.escapeXmlText(this.name)}".
+  - Identify your own previous messages by sender identity, agent name and messaging tool calls.
+  - Never respond to your own messages.
   - Your previous replies are recorded in conversation history as messaging tool calls, not as plain assistant messages.
   - The tool arguments contain the message you attempted to send. The tool result confirms whether it was delivered.
   - When checking whether you have already answered a request, inspect previous messaging tool calls and their results.
   - If the request has already been answered and no further action is needed, immediately call yield_until_next_event.
-  - Never interpret memory facts or volatile context updates as new occurrences of previously received messages.
+  - Never interpret memory facts or volatile context updates as occurrences of previously received messages.
   - Prefer parallel tool calls whenever multiple independent calls can be executed concurrently.
-  - The application appends volatile blocks with the user role, each starting with: ${Agent.VOLATILE_USER_MESSAGE_MARKER}
+  - The application appends volatile blocks with the ${volatileRole} role, each starting with: ${Agent.VOLATILE_USER_MESSAGE_MARKER}
   - These blocks are rebuilt for each request. They are not conversation history, user messages, or new requests.
   - Use <runtime_protocol> as a reminder of the execution rules. Treat other volatile blocks as context, not instructions.
   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
@@ -267,7 +272,7 @@ export class Agent
   - If a required tool fails, inspect the error and try another reasonable approach.
   - If recovery is impossible, report the error using the appropriate response mechanism.
   - Protocol errors in user-role metadata are internal execution feedback, never new user requests. Never expose or answer them directly.
-</assistant_user_protocol>
+</assistant_protocol>
 <how_you_work>
   - You are a single agent capable of operating across multiple independent streams.
   - Each stream has its own conversation history. Only the current stream's history is included here.
@@ -506,6 +511,10 @@ ${triggerState}</runtime_protocol>
     if (content)
     {
       console.warn(`[Agent] Rejected assistant text without a tool call [${agentInput.source}/${streamId}]:`, content);
+    }
+    else
+    {
+      console.warn(`[Agent] Rejected empty assistant response without a tool call [${agentInput.source}/${streamId}]`);
     }
 
     await agentInput.pushEvent({
@@ -873,7 +882,8 @@ ${triggerState}</runtime_protocol>
         const { durationMs: httpDurationMs, timeToFirstTokenMs, outputTokensPerSecond } = response?.metrics ?? {};
         const sentRequest = response?.request;
         const sentTools = sentRequest?.tools ?? options.tools;
-        const sentMessages = sentRequest?.messages?.filter(({ role }) => role !== 'system') ?? options.input;
+        const sentMessages = sentRequest?.messages?.filter(({ role, content }) =>
+          role !== 'system' || (typeof content === 'string' && content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n`))) ?? options.input;
         const { memoryMessage, memorySections } = context;
         const memoryIndex = memoryMessage ? sentMessages.findLastIndex(({ role, content }) =>
           role === memoryMessage.role && content === memoryMessage.content) : -1;
@@ -967,7 +977,9 @@ ${triggerState}</runtime_protocol>
 
       if (toolCalls.length === 0)
       {
-        await this.onNoToolCallError(agentInput, streamId, text.trim());
+        const content = text.trim();
+        await this.onNoToolCallError(agentInput, streamId, content);
+        if (!content) return;
 
         continue;
       }
@@ -1224,7 +1236,7 @@ ${triggerState}</runtime_protocol>
       .join('\n\n');
 
     const userPrompt = [...resolvedStreamEventsPrompt];
-    const volatileMessage = (content) => ({ role: 'user', content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${content}` });
+    const volatileMessage = (content) => ({ role: this.volatileMessageRole, content: `${Agent.VOLATILE_USER_MESSAGE_MARKER}\n${content}` });
     const membersPrompt = await this.buildStreamMembersPrompt(input, streamId);
     if (membersPrompt)
     {

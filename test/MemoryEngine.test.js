@@ -565,16 +565,15 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.deepEqual(first.userPrompt.slice(0, -4), history);
   for (const { role, content } of first.userPrompt.slice(-4))
   {
-    assert.equal(role, 'user');
+    assert.equal(role, 'system');
     assert.equal(content.split('\n')[0], marker);
   }
   assert.deepEqual(first.userPrompt.at(-4), {
-    role: 'user',
+    role: 'system',
     content: `${marker}\n<current_stream_members count="1" truncated="false">\n  <member id="bruno" name="Bruno"/>\n</current_stream_members>`,
   });
   assert.deepEqual(second.userPrompt.slice(0, -3), history);
   assert.deepEqual(first.userPrompt.at(-3), second.userPrompt.at(-3));
-  assert.equal(first.userPrompt.at(-3).role, 'user');
   const memoryPrompt = first.userPrompt.at(-3).content;
   assert.deepEqual(memoryPrompt.split('\n').slice(0, 3), [
     marker,
@@ -583,8 +582,8 @@ test('Agent includes current members and shared memory in the request budget wit
   ]);
   assert.match(memoryPrompt, /\n    <fact [^\n]*>Bruno requested research\.<\/fact>\n/);
   assert.match(memoryPrompt, /\n  <\/short_term>\n<\/memory>$/);
-  assert.deepEqual(first.userPrompt.at(-2), { role: 'user', content: `${marker}\nPrompt reminder for matrix/first` });
-  assert.deepEqual(second.userPrompt.at(-2), { role: 'user', content: `${marker}\nPrompt reminder for webchat/second` });
+  assert.deepEqual(first.userPrompt.at(-2), { role: 'system', content: `${marker}\nPrompt reminder for matrix/first` });
+  assert.deepEqual(second.userPrompt.at(-2), { role: 'system', content: `${marker}\nPrompt reminder for webchat/second` });
   assert.deepEqual((await otherAgent.getContext('second', [], webchat)).userPrompt.slice(0, -2), []);
   assert.deepEqual((await new Agent().getContext('second', history, webchat)).userPrompt.slice(0, -2), history);
 

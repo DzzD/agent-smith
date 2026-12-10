@@ -64,8 +64,11 @@ test('empty output uses the same recovery instructions without suggesting a mess
 {
   const agent = new Agent();
   const pushEvent = contextTest.mock.fn();
+  const warn = contextTest.mock.method(console, 'warn', () => {});
   await agent.onNoToolCallError({ source: 'matrix', pushEvent }, 'room', '');
 
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(warn.mock.calls[0].arguments, ['[Agent] Rejected empty assistant response without a tool call [matrix/room]']);
   const [{ data }] = pushEvent.mock.calls[0].arguments;
   assert.deepEqual(data, { reason: 'assistant_no_tool_call', error: noToolCallRecovery, message: '' });
 });
