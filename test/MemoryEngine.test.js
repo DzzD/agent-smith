@@ -82,6 +82,13 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   assert.match(engine.getRecallBlock('webchat', 'room'), /uuid="Atlas"/);
   assert.deepEqual(searches.map(({ query }) => query), ['Atlas', 'Boreal', 'Cedar']);
   assert.deepEqual(engine.getMemoryBlocks(), []);
+
+  const remove = t.mock.method(AgentMemory, 'deleteForAgent', async () => 'Atlas');
+  assert.deepEqual(await engine.forgetLongTermMemory('ATLAS'), { status: 'deleted', memoryUid: 'Atlas' });
+  assert.deepEqual(remove.mock.calls[0].arguments, ['recall-agent', 'ATLAS']);
+  assert.doesNotMatch(engine.getRecallBlock('matrix', 'room'), /uuid="Atlas"/);
+  assert.match(engine.getRecallBlock('matrix', 'room'), /uuid="Cedar"/);
+  assert.equal(engine.getRecallBlock('webchat', 'room'), undefined);
 });
 
 test('recall cache keeps empty results, rotates FIFO, and invalidates without rewriting stream blocks', async (t) =>

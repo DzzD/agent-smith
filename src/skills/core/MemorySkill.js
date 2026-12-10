@@ -60,6 +60,17 @@ export class MemorySkill extends AgentSkill
       },
       {
         type: 'function',
+        name: 'memory_forget',
+        description: 'Permanently deletes a durable memory and its stored attachments by UUID. Does not erase conversation history.',
+        parameters: {
+          type: 'object',
+          properties: { memoryUid: { type: 'string', format: 'uuid', description: 'UUID of a memory belonging to the current agent.' } },
+          required: ['memoryUid'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'memory_memorize',
         description: 'Queues a durable memory shared across the current agent streams. A queued request is not yet persisted.',
         parameters: {
@@ -135,6 +146,8 @@ export class MemorySkill extends AgentSkill
       memory_remember and memory_get return attachment metadata; use memory_file_download with memoryFileUid to obtain a temporary copy.
 
       When the user requests a replacement, identify the obsolete memories with memory_remember and pass their UIDs in replaceMemoryUids.
+      Use memory_forget only when the user explicitly asks to delete a durable memory. Identify the intended UUID first; ask for clarification if ambiguous.
+      Deleting a memory does not delete conversation history, short- or medium-term facts, or copies of its files outside memory.
 
       All memories and their attachments are accessible from any stream of this agent, never from other agents.
       The originating stream is kept as provenance in streamUuid; older memories may have no recorded origin.
@@ -204,6 +217,11 @@ export class MemorySkill extends AgentSkill
     const memory = await AgentMemory.getForAgent(this.agent.eventManager.agentUuid, memoryUid);
     if (!memory) throw new Error('Memory not found for the current agent.');
     return memory;
+  }
+
+  async memory_forget({ memoryUid })
+  {
+    return await this.agent.memoryEngine.forgetLongTermMemory(memoryUid);
   }
 
   async memory_memorize({ key, value, replaceMemoryUids = [], tempFileNames = [] }, context = {})

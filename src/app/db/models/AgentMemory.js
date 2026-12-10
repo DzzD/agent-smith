@@ -105,6 +105,22 @@ export class AgentMemory extends CoreAgentMemory
 		return { memoryUid: uuid, streamUuid, title, description, content, embeddingModel, files: await AgentMemoryFile.listForMemory(uuid) };
 	}
 
+	static async deleteForAgent(agentUuid, memoryUid)
+	{
+		const memory = new AgentMemory();
+		try
+		{
+			await memory.search('"agent_uuid" = $1 AND "uuid" = $2', [agentUuid, memoryUid], { limit: 1 });
+			if (!await memory.next()) return null;
+			const { uuid } = memory;
+			return await memory.delete() ? uuid : null;
+		}
+		finally
+		{
+			memory.close();
+		}
+	}
+
 	async saveReplacing(replaceMemoryUids = [], files = [])
 	{
 		const connector = DbManager.getConnector(this._databaseName, this._connectionUid);

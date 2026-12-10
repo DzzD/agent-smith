@@ -254,6 +254,21 @@ test('queues durable memories independently and retrieves their contents and fil
     })(), true);
     assert.deepEqual(await skill.memory_remember({ query: 'rejected', mode: 'lexical' }), []);
     assert.equal((await skill.memory_remember({ query: 'replacement', mode: 'lexical' }))[0].memoryUid, storedReplacement.memoryUid);
+
+    await assert.rejects(skill.execute('memory_forget', { memoryUid: foreign.memoryUid }), /not found for the current agent/);
+    assert.equal((await AgentMemory.getForAgent(foreignAgentUuid, foreign.memoryUid)).memoryUid, foreign.memoryUid);
+    const { memoryUid, files: [file] } = await AgentMemory.store({
+      agentUuid, streamUuid: streamA.uuid, title: 'Discardable', content: 'Discardable', description: 'Discardable',
+      descriptionEmbedding: [1, 0], embeddingModel: 'memory-model', files: [{ name: 'discard.txt', data: Buffer.from('discard') }],
+    });
+    const beforeForget = AgentMemory.getSearchRevision(agentUuid);
+    assert.deepEqual(await skill.execute('memory_forget', { memoryUid: memoryUid.toUpperCase() }, contextB), { status: 'deleted', memoryUid });
+    assert.ok(AgentMemory.getSearchRevision(agentUuid) > beforeForget);
+    await assert.rejects(skill.execute('memory_get', { memoryUid }), /not found for the current agent/);
+    await assert.rejects(skill.execute('memory_forget', { memoryUid }), /not found for the current agent/);
+    assert.deepEqual(await skill.memory_remember({ query: 'Discardable', mode: 'lexical' }), []);
+    assert.equal((await skill.memory_remember({ query: 'replacement', mode: 'lexical' }))[0].memoryUid, storedReplacement.memoryUid);
+    await assert.rejects(skill.memory_file_download({ memoryFileUid: file.memoryFileUid }, contextB), /not found/i);
   }
   finally
   {

@@ -195,6 +195,22 @@ export class MemoryEngine
     return this.#recallStreams.get(JSON.stringify([channel, stream]))?.block;
   }
 
+  async forgetLongTermMemory(memoryUid)
+  {
+    const deletedUid = await AgentMemory.deleteForAgent(this.agentUuid, memoryUid);
+    if (!deletedUid)
+    {
+      throw new Error('Memory not found for the current agent.');
+    }
+
+    for (const state of this.#recallStreams.values())
+    {
+      if (state.references.delete(deletedUid)) this.#refreshRecallBlock(state);
+    }
+
+    return { status: 'deleted', memoryUid: deletedUid };
+  }
+
   scheduleRecall(event, recentEvents)
   {
     if (!this.agentUuid || !this.embeddingClient) return;
