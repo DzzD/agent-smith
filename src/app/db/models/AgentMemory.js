@@ -15,44 +15,94 @@ import { AgentMemoryFile } from './AgentMemoryFile.js';
 export class AgentMemory extends CoreAgentMemory
 {
 	static #transactionSequence = 0;
+	static #searchRevision = 0;
+	static #unknownAgentRevision = 0;
+	static #agentRevisions = new Map();
 
-	static async store({ agentUuid, streamUuid = null, key, value, keyEmbedding, valueEmbedding, embeddingModel,
+	static getSearchRevision(agentUuid)
+	{
+		return Math.max(this.#unknownAgentRevision, this.#agentRevisions.get(agentUuid) ?? 0);
+	}
+
+	static #invalidateSearch(agentUuid)
+	{
+		const revision = ++this.#searchRevision;
+		if (agentUuid) this.#agentRevisions.set(agentUuid, revision);
+		else this.#unknownAgentRevision = revision;
+	}
+
+	async save(forceInsert = false)
+	{
+		const saved = await super.save(forceInsert);
+		if (saved) AgentMemory.#invalidateSearch(this.agentUuid);
+		return saved;
+	}
+
+	async delete()
+	{
+		const deleted = await super.delete();
+		if (deleted) AgentMemory.#invalidateSearch(this.agentUuid);
+		return deleted;
+	}
+
+	static async store({ agentUuid, streamUuid = null, title, content, description, descriptionEmbedding, embeddingModel,
 		replaceMemoryUids = [], files = [] })
 	{
 		const connectionUid = `memory-${process.pid}-${++this.#transactionSequence}`;
 		const memory = new AgentMemory(connectionUid);
 		Object.assign(memory, {
-			agentUuid, streamUuid, key, value, embeddingModel,
-			keyEmbedding: JSON.stringify(keyEmbedding), valueEmbedding: JSON.stringify(valueEmbedding),
+						agentUuid, streamUuid, title, content, description, embeddingModel,
+						descriptionEmbedding: JSON.stringify(descriptionEmbedding),
 		});
 		await memory.saveReplacing(replaceMemoryUids, files);
 		return { memoryUid: memory.uuid, files: await AgentMemoryFile.listForMemory(memory.uuid) };
 	}
 
-	static async *searchByEmbedding({ agentUuid, embedding, embeddingModel, minimumScore, limit })
+	static async *searchMemories({ agentUuid, query, embedding, embeddingModel, minimumScore, limit,
+		mode = query === undefined ? 'semantic' : 'lexical', lightweight = false })
 	{
-		const memories = new DbQueryAgentMemories();
+		const memories = new DbQueryAgentMemories('default', { mode, lightweight });
 		try
 		{
-			const params = [JSON.stringify(embedding), agentUuid, embeddingModel, minimumScore];
-			await memories.search('"score" >= $4', params, { order: '"score" DESC', limit });
+			const params = mode === 'lexical' ? [query, agentUuid] : [JSON.stringify(embedding), agentUuid, embeddingModel, minimumScore];
+			if (mode === 'hybrid') params.push(query);
+			await memories.search(mode === 'semantic' ? '"score" >= $4' : null, params, { order: '"score" DESC, "memory_uuid"', limit });
 
 			while (await memories.next())
 			{
-				const { uuid, streamUuid, key, value, embeddingModel } = memories.memory;
-				yield {
-					memoryUid: uuid, streamUuid, key, value, embeddingModel,
-					keySimilarity: Number(memories.getFieldValue('key_similarity')),
-					valueSimilarity: Number(memories.getFieldValue('value_similarity')),
-					score: Number(memories.getFieldValue('score')),
-					files: await AgentMemoryFile.listForMemory(uuid),
-				};
+				const score = Number(memories.getFieldValue('score'));
+				if (lightweight)
+				{
+					yield { memoryUid: memories.getFieldValue('memory_uuid'), description: memories.getFieldValue('description'), score };
+					continue;
+				}
+				yield { ...await memories.memory.#withFiles(), score };
 			}
 		}
 		finally
 		{
 			memories.close();
 		}
+	}
+
+	static async getForAgent(agentUuid, memoryUid)
+	{
+		const memory = new AgentMemory();
+		try
+		{
+			await memory.search('"agent_uuid" = $1 AND "uuid" = $2', [agentUuid, memoryUid], { limit: 1 });
+			return await memory.next() ? await memory.#withFiles() : null;
+		}
+		finally
+		{
+			memory.close();
+		}
+	}
+
+	async #withFiles()
+	{
+		const { uuid, streamUuid, title, description, content, embeddingModel } = this;
+		return { memoryUid: uuid, streamUuid, title, description, content, embeddingModel, files: await AgentMemoryFile.listForMemory(uuid) };
 	}
 
 	async saveReplacing(replaceMemoryUids = [], files = [])
@@ -88,7 +138,7 @@ export class AgentMemory extends CoreAgentMemory
 				}
 			}
 
-			await this.save(true);
+			if (!await super.save(true)) throw new Error('Could not save long-term memory.');
 
 			for (const file of files)
 			{
@@ -105,10 +155,11 @@ export class AgentMemory extends CoreAgentMemory
 			{
 				const obsoleteMemory = new AgentMemory(this._connectionUid);
 				obsoleteMemory.uuid = memoryUid;
-				await obsoleteMemory.delete();
+				await super.delete.call(obsoleteMemory);
 			}
 
 			await connector.commit();
+			AgentMemory.#invalidateSearch(this.agentUuid);
 			return this;
 		}
 		catch (error)

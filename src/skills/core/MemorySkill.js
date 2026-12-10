@@ -28,14 +28,15 @@ export class MemorySkill extends AgentSkill
       {
         type: 'function',
         name: 'memory_remember',
-        description: 'Searches durable memories across all streams of the current agent using semantic similarity.',
+        description: 'Searches durable memories across all streams of the current agent by meaning, keywords, or both.',
         parameters: {
           type: 'object',
           properties: {
             query: {
               type: 'string',
-              description: 'Semantic query describing the durable information to retrieve.',
+              description: 'Natural language for semantic search; keywords or quoted phrases for lexical or hybrid search.',
             },
+            mode: { type: 'string', enum: ['semantic', 'lexical', 'hybrid'], description: 'Defaults to semantic.' },
             limit: {
               type: 'integer',
               minimum: 1,
@@ -48,14 +49,25 @@ export class MemorySkill extends AgentSkill
       },
       {
         type: 'function',
+        name: 'memory_get',
+        description: 'Reads a durable memory and its attachment metadata by UUID, including automatically recalled memories.',
+        parameters: {
+          type: 'object',
+          properties: { memoryUid: { type: 'string', format: 'uuid', description: 'UUID of a memory belonging to the current agent.' } },
+          required: ['memoryUid'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'memory_memorize',
-        description: 'Creates a memory shared across the current agent streams and atomically replaces obsolete memories when requested.',
+        description: 'Queues a durable memory shared across the current agent streams. A queued request is not yet persisted.',
         parameters: {
           type: 'object',
           properties: {
             key: {
               type: 'string',
-              description: 'Concise, self-contained retrieval description naming the subject and context.',
+              description: 'Suggested title naming the subject and context.',
             },
             value: {
               type: 'string',
@@ -89,7 +101,7 @@ export class MemorySkill extends AgentSkill
           properties: {
             memoryFileUid: {
               type: 'string',
-              description: 'UUID of the memory file returned by memory_remember.',
+              description: 'UUID of the memory file returned by memory_remember or memory_get.',
             },
             tempFileName: {
               type: 'string',
@@ -106,42 +118,33 @@ export class MemorySkill extends AgentSkill
   get usage()
   {
     return `
-      Use memory_memorize autonomously when durable information would likely be useful in a future conversation,
-      and whenever the user explicitly asks you to remember something.
+      Automatic recall provides suggestions for the current stream in <long_term_index>. Entries contain only a UUID and a description.
+      When an indexed memory is relevant, prefer memory_get with its UUID over another search. It returns the complete content and file metadata.
 
-      Before calling memory_memorize, always call memory_remember with a query representing the proposed memory.
-
-      When an explicit memory retrieval request returns no result, retry memory_remember once or twice with broader semantic wording.
+      Use memory_remember to explicitly search for memories not already identified by UUID. Use hybrid mode when both meaning and keyword matches matter.
+      When semantic search returns no result, try lexical mode or broader semantic wording.
       Keep the subject and distinguishing terms in each reformulation. Do not retry indefinitely and do not treat an unrelated result as a match.
+
+      Use memory_memorize when the user explicitly asks you to remember something.
+      A queued response means preparation and storage are pending. Do not claim that the memory or its attachments are already stored.
 
       Temporary files are not durable and may later become unavailable. Never memorize a temporary file name as if it were a durable reference.
       When a memory relates to, mentions, depends on, describes, or was produced from temporary files, you must attach every required file with tempFileNames.
       Store the durable information in value and attach the actual files; do not store only their names or paths.
       Attached files are copied into permanent memory storage and remain available independently of the temporary files.
-      memory_remember returns attachment metadata; use memory_file_download with memoryFileUid to obtain a temporary copy.
+      memory_remember and memory_get return attachment metadata; use memory_file_download with memoryFileUid to obtain a temporary copy.
 
-      Compare the returned memories:
-      - Do nothing when the information is already stored accurately.
-      - Replace outdated or incorrect memories.
-      - Merge complementary memories when keeping them separately would create redundancy.
-      - Create a new memory when the information is genuinely distinct.
-
-      When replacing or merging memories, pass every obsolete memory UID in replaceMemoryUids.
+      When the user requests a replacement, identify the obsolete memories with memory_remember and pass their UIDs in replaceMemoryUids.
 
       All memories and their attachments are accessible from any stream of this agent, never from other agents.
       The originating stream is kept as provenance in streamUuid; older memories may have no recorded origin.
 
       Prefer several focused memories over one memory containing unrelated subjects.
-      Each memory should represent one stable subject that can be searched, replaced, or merged independently.
+      Each memory should represent one stable subject that can be searched or replaced independently.
 
       Do not combine personal preferences, watched items, future plans, platform availability, and unrelated contextual details into a single memory merely because they appeared in the same conversation.
 
-      The key is a concise retrieval description. It must:
-      - be self-contained;
-      - explicitly name the subject and context;
-      - avoid ambiguous pronouns or references such as "it", "this" or "the project";
-      - contain terms likely to appear in a future search;
-      - preferably include a natural question followed by useful retrieval terms.
+      Use key as a suggested title that explicitly names the subject and context.
 
       The value must contain the complete durable information and remain understandable without the original conversation.
       It must not depend on temporary file names. Any file required to use or understand the memory must be attached with tempFileNames.
@@ -165,24 +168,25 @@ export class MemorySkill extends AgentSkill
     return super.getHumanReadableToolAction(toolName, args);
   }
 
-  async memory_remember({ query, limit = 10 })
+  async memory_remember({ query, limit = 10, mode = 'semantic' })
   {
     if (!Number.isInteger(limit) || limit < 1)
     {
       throw new Error('limit must be an integer greater than or equal to 1.');
     }
 
-    const response = await this.openAIClient.createEmbeddings({
-      input: [query],
-      model: this.embeddingModel,
-    });
-    const memories = AgentMemory.searchByEmbedding({
-      agentUuid: this.agent.eventManager.agentUuid, embedding: response.embeddings[0],
-      embeddingModel: this.embeddingModel, minimumScore: this.minimumScore, limit,
-    });
+    if (!['semantic', 'lexical', 'hybrid'].includes(mode)) throw new Error('mode must be semantic, lexical, or hybrid.');
+
+    const search = { agentUuid: this.agent.eventManager.agentUuid, mode, limit };
+    if (mode !== 'semantic') search.query = query;
+    if (mode !== 'lexical')
+    {
+      const { embeddings: [embedding] } = await this.openAIClient.createEmbeddings({ input: [query], model: this.embeddingModel });
+      Object.assign(search, { embedding, embeddingModel: this.embeddingModel, minimumScore: this.minimumScore });
+    }
     const results = [];
 
-    for await (const result of memories)
+    for await (const result of AgentMemory.searchMemories(search))
     {
       if (results.length > 0 && JSON.stringify([...results, result]).length > this.agent.inlineToolMaxSize)
       {
@@ -193,6 +197,13 @@ export class MemorySkill extends AgentSkill
     }
 
     return results;
+  }
+
+  async memory_get({ memoryUid })
+  {
+    const memory = await AgentMemory.getForAgent(this.agent.eventManager.agentUuid, memoryUid);
+    if (!memory) throw new Error('Memory not found for the current agent.');
+    return memory;
   }
 
   async memory_memorize({ key, value, replaceMemoryUids = [], tempFileNames = [] }, context = {})
@@ -227,38 +238,8 @@ export class MemorySkill extends AgentSkill
       files.push(await tempFileManager._getFile(tempFileName, context.streamId, true, context));
     }
 
-    return await this.#storeMemory({ streamUuid: stream.uuid, key, value, replaceMemoryUids, files });
-  }
-
-  async storeAutomaticMemory({ xml, text, channel, stream })
-  {
-    const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-    const decode = value => value.replace(/&(amp|lt|gt|quot|apos);/g, (entity, name) => entities[name]);
-    const value = text ?? decode(xml.slice(xml.indexOf('>') + 1, -'</fact>'.length));
-    const existing = new AgentMemory();
-    try
-    {
-      await existing.search('"agent_uuid" = $1 AND "embedding_model" = $2 AND "value" = $3',
-        [this.agent.eventManager.agentUuid, this.embeddingModel, value], { limit: 1 });
-      if (await existing.next()) return;
-    }
-    finally
-    {
-      existing.close();
-    }
-
-    const origin = channel && stream ? await this.agent.eventManager.resolveStream(channel, stream, { create: false }) : null;
-    await this.#storeMemory({ streamUuid: origin?.uuid ?? null, key: value, value });
-  }
-
-  async #storeMemory({ streamUuid, key, value, replaceMemoryUids, files })
-  {
-    const { embeddings: [keyEmbedding, valueEmbedding] } = await this.openAIClient.createEmbeddings({
-      input: [key, value], model: this.embeddingModel,
-    });
-    return await AgentMemory.store({
-      agentUuid: this.agent.eventManager.agentUuid, streamUuid, key, value,
-      keyEmbedding, valueEmbedding, embeddingModel: this.embeddingModel, replaceMemoryUids, files,
+    return this.agent.memoryEngine.enqueueLongTermMemory({
+      streamUuid: stream.uuid, title: key, content: value, replaceMemoryUids, files, embeddingClient: this.openAIClient,
     });
   }
 

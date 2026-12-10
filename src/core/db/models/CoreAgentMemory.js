@@ -18,23 +18,23 @@ export class CoreAgentMemory extends DbObject
     _uuid;
     _agentUuid;
     _streamUuid;
-    _key;
-    _value;
-    _keyEmbedding;
-    _valueEmbedding;
+    _title;
+    _content;
     _embeddingModel;
     _createdAt;
     _updatedAt;
+    _description;
+    _descriptionEmbedding;
     __uuid;
     __agentUuid;
     __streamUuid;
-    __key;
-    __value;
-    __keyEmbedding;
-    __valueEmbedding;
+    __title;
+    __content;
     __embeddingModel;
     __createdAt;
     __updatedAt;
+    __description;
+    __descriptionEmbedding;
 
 
     constructor(connectionUid = null)
@@ -77,42 +77,22 @@ export class CoreAgentMemory extends DbObject
                     defaultValue: null,
                     foreignKey: "public.stream.uuid"
                 },
-           key:
+           title:
                 {
-                    columnName: "key",
-                    attributeName: "_key",
+                    columnName: "title",
+                    attributeName: "_title",
                     isPrimaryKey: false,
                     dataType: "text",
                     isNullable: false,
                     defaultValue: null,
                     foreignKey: null
                 },
-           value:
+           content:
                 {
-                    columnName: "value",
-                    attributeName: "_value",
+                    columnName: "content",
+                    attributeName: "_content",
                     isPrimaryKey: false,
                     dataType: "text",
-                    isNullable: false,
-                    defaultValue: null,
-                    foreignKey: null
-                },
-           key_embedding:
-                {
-                    columnName: "key_embedding",
-                    attributeName: "_keyEmbedding",
-                    isPrimaryKey: false,
-                    dataType: "USER-DEFINED",
-                    isNullable: false,
-                    defaultValue: null,
-                    foreignKey: null
-                },
-           value_embedding:
-                {
-                    columnName: "value_embedding",
-                    attributeName: "_valueEmbedding",
-                    isPrimaryKey: false,
-                    dataType: "USER-DEFINED",
                     isNullable: false,
                     defaultValue: null,
                     foreignKey: null
@@ -146,6 +126,26 @@ export class CoreAgentMemory extends DbObject
                     isNullable: false,
                     defaultValue: "now()",
                     foreignKey: null
+                },
+           description:
+                {
+                    columnName: "description",
+                    attributeName: "_description",
+                    isPrimaryKey: false,
+                    dataType: "text",
+                    isNullable: false,
+                    defaultValue: null,
+                    foreignKey: null
+                },
+           description_embedding:
+                {
+                    columnName: "description_embedding",
+                    attributeName: "_descriptionEmbedding",
+                    isPrimaryKey: false,
+                    dataType: "USER-DEFINED",
+                    isNullable: true,
+                    defaultValue: null,
+                    foreignKey: null
                 }
         };
 
@@ -162,17 +162,11 @@ export class CoreAgentMemory extends DbObject
         this._streamUuid = null;
         this.__streamUuid = null;
 
-        this._key = null;
-        this.__key = null;
+        this._title = null;
+        this.__title = null;
 
-        this._value = null;
-        this.__value = null;
-
-        this._keyEmbedding = null;
-        this.__keyEmbedding = null;
-
-        this._valueEmbedding = null;
-        this.__valueEmbedding = null;
+        this._content = null;
+        this.__content = null;
 
         this._embeddingModel = null;
         this.__embeddingModel = null;
@@ -182,6 +176,12 @@ export class CoreAgentMemory extends DbObject
 
         this._updatedAt = null;
         this.__updatedAt = null;
+
+        this._description = null;
+        this.__description = null;
+
+        this._descriptionEmbedding = null;
+        this.__descriptionEmbedding = null;
 
     }
 
@@ -215,44 +215,24 @@ export class CoreAgentMemory extends DbObject
         this._streamUuid = streamUuid;
     }
 
-    get key()
+    get title()
     {
-        return this._key;
+        return this._title;
     }
 
-    set key(key)
+    set title(title)
     {
-        this._key = key;
+        this._title = title;
     }
 
-    get value()
+    get content()
     {
-        return this._value;
+        return this._content;
     }
 
-    set value(value)
+    set content(content)
     {
-        this._value = value;
-    }
-
-    get keyEmbedding()
-    {
-        return this._keyEmbedding;
-    }
-
-    set keyEmbedding(keyEmbedding)
-    {
-        this._keyEmbedding = keyEmbedding;
-    }
-
-    get valueEmbedding()
-    {
-        return this._valueEmbedding;
-    }
-
-    set valueEmbedding(valueEmbedding)
-    {
-        this._valueEmbedding = valueEmbedding;
+        this._content = content;
     }
 
     get embeddingModel()
@@ -283,6 +263,26 @@ export class CoreAgentMemory extends DbObject
     set updatedAt(updatedAt)
     {
         this._updatedAt = updatedAt;
+    }
+
+    get description()
+    {
+        return this._description;
+    }
+
+    set description(description)
+    {
+        this._description = description;
+    }
+
+    get descriptionEmbedding()
+    {
+        return this._descriptionEmbedding;
+    }
+
+    set descriptionEmbedding(descriptionEmbedding)
+    {
+        this._descriptionEmbedding = descriptionEmbedding;
     }
 
     async getAgentAgent()

@@ -5,7 +5,123 @@ import { Agent } from '../src/Agent.js';
 import { AgentInput } from '../src/AgentInput.js';
 import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
+import { AgentMemory } from '../src/app/db/models/AgentMemory.js';
 import { MemoryEngine } from '../src/MemoryEngine.js';
+
+test('recall discards superseded work, reuses active keywords, and rotates only the current stream references', async (t) =>
+{
+  const older = Promise.withResolvers();
+  const recallInputs = [];
+  const searches = [];
+  const choices = new Map([
+    ['Old', ['Obsolete']], ['Atlas', ['Atlas', 'atlas']], ['Continue', ['ATLAS']], ['Change', ['Boreal']],
+    ['Both', ['Atlas', 'Cedar']], ['Done', []],
+  ]);
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  t.mock.method(AgentMemory, 'searchMemories', async function* (options)
+  {
+    searches.push(options);
+    const descriptions = { Atlas: 'Atlas & <science>', Boreal: 'Boreal', Cedar: 'Cedar' };
+    yield { memoryUid: options.query, description: descriptions[options.query], score: 0.03 };
+  });
+  const engine = new MemoryEngine({
+    agentUuid: 'recall-agent', embeddingClient: { model: 'model', createEmbeddings: async () => ({ embeddings: [[1, 0]] }) },
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 160, recallMaxRecentMessages: 2,
+    llm: { async generate({ messages })
+    {
+      if (messages.length === 3) return { assistant_text: '{"fact":null}' };
+      const input = JSON.parse(messages[1].content);
+      recallInputs.push(input);
+      const content = input.recentMessages.at(-1).content;
+      if (content === 'Old') await older.promise;
+      return { assistant_text: JSON.stringify({ keywords: choices.get(content) }) };
+    } },
+  });
+  t.after(async () => { older.resolve(); await engine.stop(); });
+  await engine.start();
+  const agent = new Agent();
+  agent.memoryEngine = engine;
+  const matrix = new AgentInput({ source: 'matrix' });
+  const webchat = new AgentInput({ source: 'webchat' });
+  const inject = (content, channel = 'matrix') => engine.injectEvent({ type: 'input_message', channel, stream: 'room', content },
+    [{ content: 'Omitted' }, { author: { name: 'Alice' }, content: 'Previous' }]);
+  const memoryContext = async (input) => (await agent.getContext('room', [], input)).memoryMessage?.content;
+
+  inject('Old');
+  await setImmediate();
+  inject('Atlas');
+  assert.equal(await memoryContext(matrix), undefined);
+  older.resolve();
+  await setImmediate();
+  assert.deepEqual(recallInputs[1], { recentMessages: [{ author: 'Alice', content: 'Previous' }, { content: 'Atlas' }], activeKeywords: [] });
+  assert.deepEqual(searches.map(({ query }) => query), ['Atlas']);
+  assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
+    embeddingModel: 'model', minimumScore: 0.45, limit: 5 });
+  assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas">Atlas &amp; &lt;science&gt;/);
+  assert.equal(await memoryContext(webchat), undefined);
+
+  inject('Continue');
+  await setImmediate();
+  assert.deepEqual(recallInputs.at(-1).activeKeywords, ['Atlas']);
+  assert.equal(searches.length, 1);
+  inject('Change');
+  await setImmediate();
+  assert.match(engine.getRecallBlock('matrix', 'room'), /uuid="Atlas"[\s\S]*uuid="Boreal"/);
+  inject('Both');
+  await setImmediate();
+  assert.doesNotMatch(engine.getRecallBlock('matrix', 'room'), /Boreal/);
+  assert.match(engine.getRecallBlock('matrix', 'room'), /uuid="Atlas"[\s\S]*uuid="Cedar"/);
+  inject('Done');
+  inject('Atlas', 'webchat');
+  await setImmediate();
+  assert.match(engine.getRecallBlock('matrix', 'room'), /uuid="Cedar"/);
+  assert.match(engine.getRecallBlock('webchat', 'room'), /uuid="Atlas"/);
+  assert.deepEqual(searches.map(({ query }) => query), ['Atlas', 'Boreal', 'Cedar']);
+  assert.deepEqual(engine.getMemoryBlocks(), []);
+});
+
+test('recall cache keeps empty results, rotates FIFO, and invalidates without rewriting stream blocks', async (t) =>
+{
+  const searches = [];
+  let revision = 0;
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  t.mock.method(AgentMemory, 'getSearchRevision', () => revision);
+  t.mock.method(AgentMemory, 'searchMemories', async function* ({ query })
+  {
+    searches.push(query);
+    if (query !== 'Empty') yield { memoryUid: query, description: `Version ${revision}`, score: 0.03 };
+  });
+  const engine = new MemoryEngine({
+    agentUuid: 'recall-cache', embeddingClient: { model: 'model', createEmbeddings: async () => ({ embeddings: [[1, 0]] }) },
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallCacheMaxEntries: 2,
+    llm: { async generate({ messages })
+    {
+      const response = messages.length === 3 ? { fact: null } : { keywords: [JSON.parse(messages[1].content).recentMessages.at(-1).content] };
+      return { assistant_text: JSON.stringify(response) };
+    } },
+  });
+  t.after(() => engine.stop());
+  await engine.start();
+  const inject = async (stream, content) =>
+  {
+    engine.injectEvent({ type: 'input_message', channel: 'matrix', stream, content });
+    await setImmediate();
+  };
+
+  await inject('first', 'Empty');
+  await inject('first', 'Atlas');
+  await inject('second', 'Empty');
+  assert.equal(engine.getRecallBlock('matrix', 'second'), undefined);
+  await inject('third', 'Boreal');
+  await inject('fourth', 'Empty');
+  assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty']);
+  const oldBlock = engine.getRecallBlock('matrix', 'first');
+  revision++;
+  await inject('fifth', 'Boreal');
+  assert.equal(engine.getRecallBlock('matrix', 'first'), oldBlock);
+  assert.match(engine.getRecallBlock('matrix', 'fifth'), /Version 1/);
+  assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty', 'Boreal']);
+});
 
 test('MemoryEngine waits for events, processes FIFO asynchronously, and caches isolated XML blocks', async (t) =>
 {
@@ -178,7 +294,7 @@ test('MemoryEngine restores and trims snapshots before processing queued events'
   assert.deepEqual(engine.getMemoryBlocks(), []);
 });
 
-test('MemoryEngine persists promotions and retries failed filters and permanent writes', async (t) =>
+test('MemoryEngine persists promotions, retries failed filters, and queues permanent facts', async (t) =>
 {
   const now = Date.parse('2026-12-08T13:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now });
@@ -207,17 +323,12 @@ test('MemoryEngine persists promotions and retries failed filters and permanent 
       return { assistant_text: '{"keep":[0,0]}' };
     },
   };
-  const storeAutomaticMemory = t.mock.fn(async () =>
-  {
-    if (storeAutomaticMemory.mock.callCount() === 0) throw new Error('Storage unavailable');
-  });
   const agent = new Agent();
-  agent.skills.set('MemorySkill', { storeAutomaticMemory });
-  const createEngine = () => new MemoryEngine({
+  const engine = new MemoryEngine({
     agent, llm, estimateTokens: content => content.length, agentUuid: 'test-agent', maxRetentionMs: 50, maxTokens: 250,
     mediumMaxRetentionMs: 1000, mediumMaxTokens: 250,
   });
-  const engine = createEngine();
+  const enqueue = t.mock.method(engine, 'enqueueLongTermMemory', () => ({ status: 'queued' }));
   t.after(() => engine.stop());
   await engine.start();
   await setImmediate();
@@ -230,17 +341,10 @@ test('MemoryEngine persists promotions and retries failed filters and permanent 
   t.mock.timers.tick(1000);
   engine.injectEvent({ channel: 'matrix', stream: 'room' });
   await setImmediate();
-  assert.deepEqual(snapshot.mediumTerm, [{ ...durable, createdAt: now }]);
-  assert.match(errors.mock.calls[1].arguments[1].message, /Storage unavailable/);
-  await engine.stop();
-
-  const restarted = createEngine();
-  t.after(() => restarted.stop());
-  await restarted.start();
-  await setImmediate();
   assert.deepEqual(snapshot, []);
-  assert.equal(storeAutomaticMemory.mock.callCount(), 2);
-  assert.deepEqual(restarted.getMemoryBlocks(), []);
+  assert.deepEqual(enqueue.mock.calls[0].arguments, [{ fact: { ...durable, createdAt: now } }]);
+  assert.equal(enqueue.mock.callCount(), 1);
+  assert.deepEqual(engine.getMemoryBlocks(), []);
 });
 
 test('MemoryEngine filters medium-term overflow immediately after a short-term promotion', async (t) =>
@@ -254,18 +358,17 @@ test('MemoryEngine filters medium-term overflow immediately after a short-term p
   t.mock.method(AgentAgent, 'saveShortMemory', async () => {});
   const generate = t.mock.fn(async () => ({ assistant_text: '{"keep":[0]}' }));
   const agent = new Agent();
-  const storeAutomaticMemory = t.mock.fn(async () => {});
   const engine = new MemoryEngine({
     agent, agentUuid: 'test-agent', llm: { generate }, estimateTokens: content => content.length,
     maxRetentionMs: 50, maxTokens: 250, mediumMaxRetentionMs: 60000, mediumMaxTokens: 100,
   });
-  agent.skills.set('MemorySkill', { storeAutomaticMemory });
+  const enqueue = t.mock.method(engine, 'enqueueLongTermMemory', () => ({ status: 'queued' }));
   t.after(() => engine.stop());
   await engine.start();
   await setImmediate();
 
   assert.equal(generate.mock.callCount(), 2);
-  assert.deepEqual(storeAutomaticMemory.mock.calls[0].arguments, [oldFact]);
+  assert.deepEqual(enqueue.mock.calls[0].arguments, [{ fact: oldFact }]);
   assert.deepEqual(engine.getMemoryBlocks(), [
     `<medium_term>\n${newFact.xml}\n</medium_term>`,
     `<short_term>\n${recentFact.xml}\n</short_term>`,
@@ -468,7 +571,7 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.deepEqual(memoryPrompt.split('\n').slice(0, 3), [
     marker,
     '<memory>',
-    '  <short_term>',
+    '  <short_term scope="global">',
   ]);
   assert.match(memoryPrompt, /\n    <fact [^\n]*>Bruno requested research\.<\/fact>\n/);
   assert.match(memoryPrompt, /\n  <\/short_term>\n<\/memory>$/);

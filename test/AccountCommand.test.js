@@ -124,7 +124,7 @@ test('schema 18 upgrade preserves existing account credentials, revocation and c
   try
   {
     const { rows: [version] } = await fixture.query("SELECT value FROM database_metadata WHERE code = 'version_db'");
-    assert.equal(version.value, '19');
+    assert.ok(Number(version.value) >= 19, 'The schema must include migration 19.');
     const owner = await AgentAccount.authenticate('smith', 'owner', tokenHash);
     assert.equal(owner?.uuid, ownerUuid);
     assert.deepEqual(owner.permissions, ['browser-extension:use']);

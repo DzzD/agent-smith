@@ -84,7 +84,11 @@ test('exposes runtime state from the previous successful model call in the same 
   t.mock.method(agent, 'buildStreamEventsPrompt', async () => [{ role: 'user', content: 'What model are you using?' }]);
   t.mock.method(agent.triggerManager, 'listActiveForStream', async () => []);
   agent.openAIClient = agent.createOpenAIClient();
-  agent.memoryEngine = { getMemoryBlocks: () => ['<short_term><fact>Test fact</fact></short_term>'] };
+  agent.memoryEngine = {
+    getMemoryBlocks: () => ['<medium_term>\n<fact>Retained fact</fact>\n</medium_term>', '<short_term>\n<fact>Recent fact</fact>\n</short_term>'],
+    getRecallBlock: (channel, streamId) => channel === 'webchat' && streamId === 'room'
+      ? '<long_term_memory_index>\n  <memory uuid="atlas">Atlas\n  Notes</memory>\n</long_term_memory_index>' : undefined,
+  };
   const generate = t.mock.method(agent.openAIClient, 'generate', async (options) => ({
     ...(generate.mock.callCount() === 0 ? { model: 'served<&>', usage: { prompt_tokens: 2_000 } } : {}),
     request: agent.openAIClient.buildRequest(options),
@@ -103,6 +107,20 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.doesNotMatch(agent.buildRuntimeStatePrompt(otherInput, 'room'), /<last_successful_call/);
   assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'other'), /<last_successful_call/);
 
+  const [memoryMessage] = firstRequest.input.filter(({ content }) => content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`));
+  const expectedLevels = {
+    long_term_index: '  <long_term_index scope="current_stream">\n    <memory uuid="atlas">Atlas\n    Notes</memory>\n  </long_term_index>',
+    medium_term: '  <medium_term scope="global">\n    <fact>Retained fact</fact>\n  </medium_term>',
+    short_term: '  <short_term scope="global">\n    <fact>Recent fact</fact>\n  </short_term>',
+  };
+  const expectedMemoryMessage = (levels) => [Agent.VOLATILE_USER_MESSAGE_MARKER, '<memory>', ...levels, '</memory>'].join('\n');
+  assert.equal(memoryMessage.content, expectedMemoryMessage(Object.values(expectedLevels)));
+  for (const [input, streamId] of [[otherInput, 'room'], [agentInput, 'other']])
+  {
+    const otherContext = await agent.getContext(streamId, [], input);
+    assert.equal(otherContext.memoryMessage.content, expectedMemoryMessage([expectedLevels.medium_term, expectedLevels.short_term]));
+  }
+
   agent.memoryEngine = null;
   await agent.runTask(args);
   const [secondRequest] = generate.mock.calls[1].arguments;
@@ -120,10 +138,21 @@ test('exposes runtime state from the previous successful model call in the same 
   const messagesChars = JSON.stringify(messagesWithoutMemory).length;
   const expectedMemoryTokens = Math.ceil((JSON.stringify(sentMessages).length - messagesChars) / agent.openAIClient.averageCharsPerToken);
   const expectedMessagesTokens = Math.ceil(messagesChars / agent.openAIClient.averageCharsPerToken);
-  assert.ok(state.includes(`<short_memory tokens="${expectedMemoryTokens}" percent_of_limit="${(expectedMemoryTokens / 200).toFixed(1)}" />`));
+  const memoryStats = state.match(/<memory tokens="[^\n]+>[\s\S]*?<\/memory>/)[0];
+  assert.ok(memoryStats.includes(`<memory tokens="${expectedMemoryTokens}" percent_of_limit="${(expectedMemoryTokens / 200).toFixed(1)}">`));
+  for (const [name, content] of Object.entries(expectedLevels))
+  {
+    const tokens = Math.ceil((JSON.stringify(content).length - 2) / agent.openAIClient.averageCharsPerToken);
+    assert.ok(memoryStats.includes(`<${name} tokens="${tokens}" percent_of_limit="${(tokens / 200).toFixed(1)}" />`));
+  }
   assert.ok(state.includes(`<messages tokens="${expectedMessagesTokens}" `));
-  assert.match(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<input_context tokens="\d+" percent_of_limit="[\d.]+" source="estimated"/);
-  assert.match(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<short_memory tokens="0" percent_of_limit="0\.0"/);
+  assert.ok(!secondRequest.input.some(({ content }) => content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`)));
+  const latestState = agent.buildRuntimeStatePrompt(agentInput, 'room');
+  assert.match(latestState, /<input_context tokens="\d+" percent_of_limit="[\d.]+" source="estimated"/);
+  for (const name of ['memory', ...Object.keys(expectedLevels)])
+  {
+    assert.ok(latestState.includes(`<${name} tokens="0" percent_of_limit="0.0"`));
+  }
   await agent.stop();
   assert.equal(agent.lastModelCallStats.size, 0);
   assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<last_successful_call/);

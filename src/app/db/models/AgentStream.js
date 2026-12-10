@@ -12,7 +12,6 @@ import { CoreAgentStream } from '../../../core/db/models/CoreAgentStream.js';
 import { DbManager } from '../DbManager.js';
 import { DbQueryAgentFiles } from '../queries/DbQueryAgentFiles.js';
 import { AgentEvent } from './AgentEvent.js';
-import { AgentMemory } from './AgentMemory.js';
 
 export class AgentStream extends CoreAgentStream
 {
@@ -57,12 +56,10 @@ export class AgentStream extends CoreAgentStream
     await files.search('stream_uuid = $1 OR event_uuid IN (SELECT uuid FROM event WHERE stream_uuid = $1)', [uuid]);
     while (await files.next()) await files.file.delete();
 
-    for (const model of [new AgentMemory(connectionUid), new AgentEvent(connectionUid)])
-    {
-      await model.search('stream_uuid = $1', [uuid]);
-      searches.push(model);
-      while (await model.next()) await model.delete();
-    }
+    const events = new AgentEvent(connectionUid);
+    await events.search('stream_uuid = $1', [uuid]);
+    searches.push(events);
+    while (await events.next()) await events.delete();
 
     return await super.delete.call(stream);
   }

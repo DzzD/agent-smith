@@ -63,8 +63,8 @@ test('short memory survives an agent restart without changing other agent column
     input.agent = agent;
     await input.rememberOwnMessage('room', 'Local reply', '2026-12-09T04:31:14.852087+00:00', { source: 'matrix', streamId: 'room' });
     const snapshot = await written.promise;
-    const blocks = agent.memoryEngine.getMemoryBlocks();
     await agent.stop();
+    const blocks = agent.memoryEngine.getMemoryBlocks();
 
     assert.deepEqual(await AgentAgent.loadShortMemory(record.uuid), snapshot);
     assert.deepEqual(await AgentAgent.loadShortMemory(otherRecord.uuid), []);
@@ -156,10 +156,12 @@ test('calendar transitions and account persistence use an isolated PostgreSQL da
     const { rows: [ordinaryRow] } = await fixture.query(`INSERT INTO stream (agent_uuid, channel_uuid, stream_id)
       SELECT $1, uuid, 'ordinary' FROM channel WHERE uid = 'webchat' RETURNING uuid`, [agentId]);
     ordinaryStream.uuid = ordinaryRow.uuid;
-    await fixture.query(`INSERT INTO memory (agent_uuid, stream_uuid, key, value, key_embedding, value_embedding, embedding_model)
-      VALUES ($1, $2, 'k', 'v', '[1,0]', '[1,0]', 'test')`, [agentId, ordinaryStream.uuid]);
+    const { rows: [memory] } = await fixture.query(`
+      INSERT INTO memory (agent_uuid, stream_uuid, title, content, description, description_embedding, embedding_model)
+      VALUES ($1, $2, 'k', 'v', 'd', '[1,0]', 'test') RETURNING uuid`, [agentId, ordinaryStream.uuid]);
     assert.equal(await ordinaryStream.delete(), true);
-    assert.equal((await fixture.query('SELECT uuid FROM memory WHERE stream_uuid = $1', [ordinaryStream.uuid])).rowCount, 0);
+    assert.deepEqual((await fixture.query('SELECT agent_uuid, stream_uuid FROM memory WHERE uuid = $1', [memory.uuid])).rows,
+      [{ agent_uuid: agentId, stream_uuid: null }]);
 
     const tokenHash = '0'.repeat(64);
     assert.equal(await AgentAccount.add(agentUid, 'owner', tokenHash, 'Owner'), true);

@@ -1,309 +1,266 @@
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Agent } from '../src/Agent.js';
 import { AgentInput } from '../src/AgentInput.js';
 import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentMemory } from '../src/app/db/models/AgentMemory.js';
-import { AgentStream } from '../src/app/db/models/AgentStream.js';
 import { DbManager } from '../src/app/db/DbManager.js';
 import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 import { TempFileManagerSkill } from '../src/skills/core/TempFileManagerSkill.js';
+import { PostgresTestDatabase } from './PostgresTestDatabase.js';
 
-const testDirectory = path.dirname(fileURLToPath(import.meta.url));
-const embeddingDimensions = 1536;
-dotenv.config({ path: path.resolve(testDirectory, '../examples/.env'), quiet: true });
-
-class MemoryTestInput extends AgentInput
+test('migrates existing memory and reindexes its description without replacing its file', { timeout: 15000 }, async (t) =>
 {
-  constructor()
-  {
-    super({ source: 'webchat' });
-  }
-}
-
-function vector(first, second = 0)
-{
-  const embedding = Array(embeddingDimensions).fill(0);
-  embedding[0] = first;
-  embedding[1] = second;
-  return embedding;
-}
-
-function configureDatabase()
-{
-  const env = process.env;
-  DbManager.addDatabase({
-    name: env.AGENT_PG_DB,
-    host: env.AGENT_PG_HOST,
-    port: Number(env.AGENT_PG_PORT),
-    database: env.AGENT_PG_DB,
-    user: env.AGENT_PG_USER,
-    password: env.AGENT_PG_PASSWORD,
-    poolSize: Number(env.AGENT_PG_POOL_SIZE),
+  let legacy;
+  let fileUid;
+  const database = await PostgresTestDatabase.create(t, {
+    async beforeUpdate(database)
+    {
+      const fixture = await database.connect();
+      try
+      {
+        const directory = new URL('../database/init/', import.meta.url);
+        const names = (await readdir(directory)).filter(name => /^0(?:0[1-9]|1\d|2[01])-/.test(name)).sort();
+        for (const name of names) await fixture.query((await readFile(new URL(name, directory), 'utf8')).trimStart());
+        await fixture.query("UPDATE database_metadata SET value = '21' WHERE code = 'version_db'");
+        await fixture.query("INSERT INTO agent (uid) VALUES ('legacy')");
+        ({ rows: [legacy] } = await fixture.query(`INSERT INTO memory (agent_uuid, key, value, key_embedding, value_embedding, embedding_model)
+          SELECT uuid, 'Atlas', 'Original OCR notes', '[1,0]', '[0,1]', 'old-model' FROM agent WHERE uid = 'legacy'
+          RETURNING uuid, updated_at`));
+        const { rows } = await fixture.query("INSERT INTO memory_file (memory_uuid, name, data) VALUES ($1, 'notes', 'attachment') RETURNING uuid",
+          [legacy.uuid]);
+        fileUid = rows[0].uuid;
+      }
+      finally
+      {
+        await fixture.end();
+      }
+    },
   });
-}
+  if (!database) return;
 
-async function createTestAgent(uid, name)
-{
-  const agent = new AgentAgent();
-  agent.uid = uid;
-  agent.name = name;
-  await agent.save(true);
-  return agent;
-}
-
-async function deleteTestAgent(uid)
-{
-  const agent = new AgentAgent();
-
-  try
-  {
-    await agent.search('"uid" = $1', [uid], { limit: 1 });
-
-    if (!(await agent.next()))
-    {
-      return;
-    }
-
-    const memories = new AgentMemory();
-
-    try
-    {
-      await memories.search('"agent_uuid" = $1', [agent.uuid]);
-
-      while (await memories.next())
-      {
-        await memories.delete();
-      }
-    }
-    finally
-    {
-      memories.close();
-    }
-
-    const streams = new AgentStream();
-
-    try
-    {
-      await streams.search('"agent_uuid" = $1', [agent.uuid]);
-
-      while (await streams.next())
-      {
-        await streams.delete();
-      }
-    }
-    finally
-    {
-      streams.close();
-    }
-
-    await agent.delete();
-  }
-  finally
-  {
-    agent.close();
-  }
-}
-
-async function findMemory(memoryUid)
-{
-  const memory = new AgentMemory();
-
-  try
-  {
-    await memory.search('"uuid" = $1', [memoryUid], { limit: 1 });
-    return await memory.next() ? memory : null;
-  }
-  finally
-  {
-    if (!memory.uuid)
-    {
-      memory.close();
-    }
-  }
-}
-
-test('MemorySkill shares memories across streams while enforcing agent ownership', async () =>
-{
-  configureDatabase();
-  await deleteTestAgent('memory-test-agent');
-  await deleteTestAgent('memory-other-agent');
-  await createTestAgent('memory-test-agent', 'Memory Test Agent');
-  const otherAgent = await createTestAgent('memory-other-agent', 'Memory Other Agent');
-
-  const agent = new Agent({ agentUid: 'memory-test-agent', name: 'Memory Test Agent' });
-  const input = new MemoryTestInput();
+  const previousDatabase = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, connectionString: database.connectionString });
+  const fixture = await database.connect();
+  const agent = new Agent({ agentUid: 'legacy' });
   const skill = new MemorySkill({ apiKey: 'test-key', model: 'memory-model' });
-  const tempFiles = new TempFileManagerSkill();
-  const embeddings = new Map([
-    ['key-first', vector(1)],
-    ['value-opposite', vector(-1)],
-    ['key-orthogonal', vector(0, 1)],
-    ['value-first', vector(1)],
-    ['query-first', vector(1)],
-    ['old-one-key', vector(0.8, 0.2)],
-    ['old-one-value', vector(0.7, 0.3)],
-    ['old-two-key', vector(0.6, 0.4)],
-    ['old-two-value', vector(0.5, 0.5)],
-    ['new-key', vector(0.9, 0.1)],
-    ['new-value', vector(0.9, 0.1)],
-    ['foreign-key', vector(0.4, 0.6)],
-    ['foreign-value', vector(0.3, 0.7)],
-    ['other-agent-key', vector(1)],
-    ['other-agent-value', vector(1)],
-    ['rejected-key', vector(0.2, 0.8)],
-    ['rejected-value', vector(0.1, 0.9)],
-    ['Prefers A & B', vector(1)],
-  ]);
-  const embeddingCalls = [];
-
-  skill.openAIClient.createEmbeddings = async ({ input: texts, model }) =>
+  try
   {
-    embeddingCalls.push({ texts, model });
-    return { model, embeddings: texts.map((text) => embeddings.get(text)) };
-  };
-
-  agent.registerInput(input);
-  agent.registerSkill(tempFiles);
-  agent.registerSkill(skill);
-  agent.eventManager = agent.createEventManager();
-  await agent.eventManager.load();
-  input.addStream('memory-stream-a');
-  input.addStream('memory-stream-b');
-  const contextA = { agentInput: input, streamId: 'memory-stream-a' };
-  const contextB = { agentInput: input, streamId: 'memory-stream-b' };
-  const streamA = await agent.eventManager.resolveStream(input.source, contextA.streamId);
-  const streamB = await agent.eventManager.resolveStream(input.source, contextB.streamId);
-  await tempFiles.temp_file_create({
-    tempFileName: 'memory/source.txt',
-    mimeType: 'text/plain',
-    description: 'Memory source file',
-    content: 'persistent attachment',
-  }, contextA);
-
-  const keyRanked = await skill.memory_memorize({
-    key: 'key-first',
-    value: 'value-opposite',
-    tempFileNames: ['memory/source.txt'],
-  }, contextA);
-  const valueRanked = await AgentMemory.store({
-    agentUuid: agent.eventManager.agentUuid, key: 'key-orthogonal', value: 'value-first', embeddingModel: 'memory-model',
-    keyEmbedding: embeddings.get('key-orthogonal'), valueEmbedding: embeddings.get('value-first'),
-  });
-  assert.match(keyRanked.memoryUid, /^[0-9a-f-]{36}$/i);
-  assert.deepEqual(Object.keys(keyRanked), ['memoryUid', 'files']);
-  assert.equal(keyRanked.files.length, 1);
-  assert.equal(keyRanked.files[0].name, 'memory/source.txt');
-  assert.equal(keyRanked.files[0].size, 21);
-  const persisted = await findMemory(keyRanked.memoryUid);
-  assert.equal(persisted.agentUuid, agent.eventManager.agentUuid);
-  assert.equal(persisted.streamUuid, streamA.uuid);
-  assert.equal(persisted.embeddingModel, 'memory-model');
-  persisted.close();
-
-  const incompatible = new AgentMemory();
-  incompatible.agentUuid = agent.eventManager.agentUuid;
-  incompatible.streamUuid = streamA.uuid;
-  incompatible.key = 'Other model key';
-  incompatible.value = 'Other model value';
-  incompatible.keyEmbedding = JSON.stringify([1, 0, 0]);
-  incompatible.valueEmbedding = JSON.stringify([1, 0, 0]);
-  incompatible.embeddingModel = 'other-model';
-  await incompatible.save(true);
-
-  const otherStreamMemory = await skill.memory_memorize({ key: 'foreign-key', value: 'foreign-value' }, contextB);
-  const otherAgentMemory = new AgentMemory();
-  otherAgentMemory.agentUuid = otherAgent.uuid;
-  otherAgentMemory.streamUuid = null;
-  otherAgentMemory.key = 'Other agent key';
-  otherAgentMemory.value = 'Other agent value';
-  otherAgentMemory.keyEmbedding = JSON.stringify(embeddings.get('other-agent-key'));
-  otherAgentMemory.valueEmbedding = JSON.stringify(embeddings.get('other-agent-value'));
-  otherAgentMemory.embeddingModel = 'memory-model';
-  await otherAgentMemory.save(true);
-
-  const callCountBeforeSearch = embeddingCalls.length;
-  const results = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextB);
-  assert.equal(embeddingCalls.length, callCountBeforeSearch + 1);
-  assert.deepEqual(embeddingCalls.at(-1).texts, ['query-first']);
-  assert.deepEqual(results.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid, valueRanked.memoryUid, otherStreamMemory.memoryUid]);
-  assert.equal(results[0].keySimilarity, 1);
-  assert.equal(results[0].score, 1);
-  assert.equal(results[1].keySimilarity, 0);
-  assert.equal(results[1].valueSimilarity, 1);
-  assert.equal(results[1].score, 0.85);
-  assert.deepEqual(results.map(({ streamUuid }) => streamUuid), [streamA.uuid, null, streamB.uuid]);
-  assert.equal(results[0].files[0].memoryFileUid, keyRanked.files[0].memoryFileUid);
-  assert.ok(results.every(({ embeddingModel }) => embeddingModel === 'memory-model'));
-  assert.ok(results.every(({ memoryUid }) => memoryUid !== otherAgentMemory.uuid));
-  skill.minimumScore = 0.9;
-  const thresholdResults = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
-  assert.deepEqual(thresholdResults.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid]);
-  skill.minimumScore = 0.45;
-  const originalInlineToolMaxSize = agent.inlineToolMaxSize;
-  agent.inlineToolMaxSize = JSON.stringify(results[0]).length + 1;
-  const limitedResults = await skill.memory_remember({ query: 'query-first', limit: 10 }, contextA);
-  assert.deepEqual(limitedResults.map(({ memoryUid }) => memoryUid), [keyRanked.memoryUid]);
-  agent.inlineToolMaxSize = originalInlineToolMaxSize;
-
-  const downloaded = await skill.memory_file_download({ memoryFileUid: keyRanked.files[0].memoryFileUid }, contextB);
-  assert.equal(downloaded.success, true);
-  assert.equal(downloaded.tempFileName, `memory/${keyRanked.memoryUid}/${keyRanked.files[0].memoryFileUid}/memory/source.txt`);
-  assert.equal(await tempFiles.temp_file_read({ tempFileName: downloaded.tempFileName }, contextB), 'persistent attachment');
-  await tempFiles.temp_file_remove({ tempFileName: downloaded.tempFileName }, contextB);
-  await tempFiles.temp_file_remove({ tempFileName: 'memory/source.txt' }, contextA);
-
-  const oldOne = await skill.memory_memorize({ key: 'old-one-key', value: 'old-one-value' }, contextA);
-  const oldTwo = await skill.memory_memorize({ key: 'old-two-key', value: 'old-two-value' }, contextA);
-  const replacement = await skill.memory_memorize({
-    key: 'new-key',
-    value: 'new-value',
-    replaceMemoryUids: [oldOne.memoryUid, oldTwo.memoryUid],
-  }, contextB);
-  assert.equal(await findMemory(oldOne.memoryUid), null);
-  assert.equal(await findMemory(oldTwo.memoryUid), null);
-  const persistedReplacement = await findMemory(replacement.memoryUid);
-  assert.equal(persistedReplacement.streamUuid, streamB.uuid);
-  assert.equal(persistedReplacement.embeddingModel, 'memory-model');
-  persistedReplacement.close();
-
-  await assert.rejects(skill.memory_memorize({
-    key: 'rejected-key',
-    value: 'rejected-value',
-    replaceMemoryUids: [otherStreamMemory.memoryUid, otherAgentMemory.uuid],
-  }, contextA), /accessible to the current agent/);
-  const foreignPersisted = await findMemory(otherAgentMemory.uuid);
-  assert.ok(foreignPersisted);
-  foreignPersisted.close();
-
-  const rejectedMemories = new AgentMemory();
-  await rejectedMemories.search('"stream_uuid" = $1 AND "key" = $2', [streamA.uuid, 'rejected-key']);
-  assert.equal(await rejectedMemories.next(), false);
-  rejectedMemories.close();
-
-  const automatic = { xml: '  <fact>Prefers A &amp; B</fact>', channel: input.source, stream: contextA.streamId };
-  const beforePromotion = embeddingCalls.length;
-  await skill.storeAutomaticMemory(automatic);
-  await skill.storeAutomaticMemory({ ...automatic, text: 'Prefers A & B', stream: contextB.streamId });
-  assert.equal(embeddingCalls.length, beforePromotion + 1);
-  const promoted = (await skill.memory_remember({ query: 'query-first', limit: 10 }, contextB))
-    .filter(({ value }) => value === 'Prefers A & B');
-  assert.equal(promoted.length, 1);
-  assert.equal(promoted[0].key, 'Prefers A & B');
-  assert.equal(promoted[0].streamUuid, streamA.uuid);
+    agent.registerSkill(skill);
+    await agent.start();
+    t.mock.method(agent.memoryEngine.llm, 'generate', async () => ({ assistant_text: '{"title":"Atlas","description":"Atlas OCR project"}' }));
+    t.mock.method(skill.openAIClient, 'createEmbeddings', async () => ({ embeddings: [[1, 0]] }));
+    const { rows: [migrated] } = await fixture.query('SELECT * FROM memory WHERE uuid = $1', [legacy.uuid]);
+    assert.deepEqual([migrated.title, migrated.content, migrated.description, migrated.description_embedding, migrated.embedding_model, migrated.updated_at],
+      ['Atlas', 'Original OCR notes', 'Atlas', null, 'old-model', legacy.updated_at]);
+    assert.deepEqual(await skill.memory_remember({ query: 'Atlas' }), []);
+    const [lexical] = await skill.memory_remember({ query: 'OCR', mode: 'lexical' });
+    assert.equal(lexical.files[0].memoryFileUid, fileUid);
+    assert.deepEqual(await agent.memoryEngine.enqueueLegacyMemories(), { status: 'queued', count: 1 });
+    let results;
+    for (let attempt = 0; attempt < 60; attempt++)
+    {
+      results = await skill.memory_remember({ query: 'Atlas' });
+      if (results.length) break;
+      await delay(25);
+    }
+    assert.equal(results.length, 1);
+    assert.equal(results[0].memoryUid, legacy.uuid);
+    assert.equal(results[0].files[0].memoryFileUid, fileUid);
+    assert.equal(results[0].description, 'Atlas OCR project');
+    assert.equal(results[0].content, 'Original OCR notes');
+    assert.deepEqual(await agent.memoryEngine.enqueueLegacyMemories(), { status: 'queued', count: 0 });
+  }
+  finally
+  {
+    await agent.stop();
+    await fixture.end();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previousDatabase === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previousDatabase;
+  }
 });
 
-test.after(async () =>
+test('queues durable memories independently and retrieves their contents and files across streams', { timeout: 15000 }, async (t) =>
 {
-  await deleteTestAgent('memory-test-agent');
-  await deleteTestAgent('memory-other-agent');
-  DbManager.releaseAllConnections();
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
 
-  if (DbManager._databases.has('agent_smith'))
+  const previousDatabase = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, connectionString: database.connectionString });
+  const agent = new Agent({ agentUid: 'memory-test-agent' });
+  const skill = new MemorySkill({ apiKey: 'test-key', model: 'memory-model' });
+  const tempFiles = new TempFileManagerSkill();
+  const input = new AgentInput({ source: 'webchat' });
+  const releasePreparation = Promise.withResolvers();
+  try
   {
-    await DbManager.removeDatabase('agent_smith');
+    for (const uid of [agent.agentUid, 'other-agent'])
+    {
+      const record = new AgentAgent();
+      record.uid = uid;
+      await record.save(true);
+    }
+    const otherAgent = new AgentAgent();
+    await otherAgent.search('"uid" = $1', ['other-agent']);
+    await otherAgent.next();
+    const foreignAgentUuid = otherAgent.uuid;
+    otherAgent.close();
+
+    agent.registerSkill(tempFiles);
+    agent.registerSkill(skill);
+    await agent.start();
+    input.agent = agent;
+    const contextA = { agentInput: input, streamId: 'memory-a' };
+    const contextB = { agentInput: input, streamId: 'memory-b' };
+    const streamA = await agent.eventManager.resolveStream(input.source, contextA.streamId);
+    const streamB = await agent.eventManager.resolveStream(input.source, contextB.streamId);
+    const agentUuid = agent.eventManager.agentUuid;
+    const prepared = [];
+    const extracted = Promise.withResolvers();
+    t.mock.method(agent.memoryEngine.llm, 'generate', async ({ messages }) =>
+    {
+      if (messages.length === 3)
+      {
+        extracted.resolve();
+        return { assistant_text: '{"fact":null}' };
+      }
+      const { content } = JSON.parse(messages[1].content);
+      prepared.push(content);
+      if (content === 'Atlas OCR documentation') await releasePreparation.promise;
+      if (content === 'broken memory') throw new Error('preparation failed');
+      return { assistant_text: JSON.stringify({ title: `Title: ${content}`, description: `Description: ${content}` }) };
+    });
+    const embedding = t.mock.method(skill.openAIClient, 'createEmbeddings', async ({ input }) => ({
+      embeddings: input.map(text => text.includes('secondary') ? [0.8, 0.6] : [1, 0]),
+    }));
+    const persisted = Promise.withResolvers();
+    const replacement = Promise.withResolvers();
+    const store = AgentMemory.store;
+    t.mock.method(AgentMemory, 'store', async (request) =>
+    {
+      const result = await store.call(AgentMemory, request);
+      if (request.content === 'secondary memory') persisted.resolve(result);
+      if (request.content === 'replacement memory') replacement.resolve(result);
+      return result;
+    });
+    const rejected = Promise.withResolvers();
+    const errors = [];
+    t.mock.method(console, 'error', (message, error) =>
+    {
+      errors.push(error.message);
+      if (error.message.includes('accessible to the current agent')) rejected.resolve();
+    });
+
+    await tempFiles.temp_file_create({ tempFileName: 'source.txt', content: 'persistent attachment' }, contextA);
+    assert.deepEqual(await skill.memory_memorize({ key: 'Atlas', value: 'Atlas OCR documentation', tempFileNames: ['source.txt'] }, contextA),
+      { status: 'queued' });
+    assert.deepEqual(await skill.memory_memorize({ key: 'Broken', value: 'broken memory' }, contextB), { status: 'queued' });
+    assert.deepEqual(await skill.memory_memorize({ key: 'Secondary', value: 'secondary memory' }, contextB), { status: 'queued' });
+    assert.deepEqual(await skill.memory_remember({ query: 'Atlas', mode: 'lexical' }), []);
+    assert.equal(embedding.mock.callCount(), 0);
+    agent.memoryEngine.injectEvent({ channel: input.source, stream: contextB.streamId });
+    await extracted.promise;
+    assert.deepEqual(prepared, ['Atlas OCR documentation']);
+    await tempFiles.temp_file_remove({ tempFileName: 'source.txt' }, contextA);
+    releasePreparation.resolve();
+    const secondary = await persisted.promise;
+    assert.deepEqual(prepared, ['Atlas OCR documentation', 'broken memory', 'secondary memory']);
+    assert.deepEqual(errors, ['preparation failed']);
+    assert.deepEqual(embedding.mock.calls[0].arguments[0].input, ['Description: Atlas OCR documentation']);
+
+    const initialRevision = AgentMemory.getSearchRevision(agentUuid);
+    const foreign = await AgentMemory.store({ agentUuid: foreignAgentUuid, title: 'Atlas', content: 'Atlas', description: 'Atlas',
+      descriptionEmbedding: [1, 0], embeddingModel: 'memory-model' });
+    assert.equal(AgentMemory.getSearchRevision(agentUuid), initialRevision);
+    const otherModel = await AgentMemory.store({ agentUuid, title: 'Other model', content: 'Other', description: 'Other',
+      descriptionEmbedding: [1, 0, 0], embeddingModel: 'other-model' });
+    assert.ok(AgentMemory.getSearchRevision(agentUuid) > initialRevision);
+    const [atlas, second] = await skill.memory_remember({ query: 'Atlas' });
+    assert.equal(atlas.title, 'Title: Atlas OCR documentation');
+    assert.equal(atlas.description, 'Description: Atlas OCR documentation');
+    assert.equal(atlas.content, 'Atlas OCR documentation');
+    assert.equal(atlas.score, 1);
+    assert.equal(atlas.streamUuid, streamA.uuid);
+    assert.equal(second.streamUuid, streamB.uuid);
+    assert.equal(second.memoryUid, secondary.memoryUid);
+    assert.deepEqual((await skill.memory_remember({ query: 'Atlas', mode: 'lexical' })).map(item => item.memoryUid), [atlas.memoryUid]);
+    const hybrid = { agentUuid, query: 'Atlas', embedding: [1, 0], embeddingModel: 'memory-model', minimumScore: 0.9,
+      limit: 5, mode: 'hybrid', lightweight: true };
+    const recalled = [];
+    for await (const result of AgentMemory.searchMemories(hybrid)) recalled.push(result);
+    assert.deepEqual(recalled.map(({ score, ...reference }) => reference), [{ memoryUid: atlas.memoryUid, description: atlas.description }]);
+    assert.ok(Math.abs(recalled[0].score - 2 / 61) < 1e-10);
+    for await (const result of AgentMemory.searchMemories({ ...hybrid, query: 'unmatched', embedding: [-1, 0] }))
+    {
+      assert.fail(`Unexpected hybrid result: ${result.memoryUid}`);
+    }
+    skill.minimumScore = 0.9;
+    assert.deepEqual((await skill.memory_remember({ query: 'Atlas' })).map(item => item.memoryUid), [atlas.memoryUid]);
+    assert.deepEqual((await skill.execute('memory_remember', { query: 'Atlas', mode: 'hybrid' })).map(item => item.memoryUid), [atlas.memoryUid]);
+    const { score, ...atlasMemory } = atlas;
+    assert.deepEqual(await skill.execute('memory_get', { memoryUid: atlas.memoryUid }), atlasMemory);
+    await assert.rejects(skill.execute('memory_get', { memoryUid: foreign.memoryUid }), /not found for the current agent/);
+
+    const downloaded = await skill.memory_file_download({ memoryFileUid: atlas.files[0].memoryFileUid }, contextB);
+    assert.equal(await tempFiles.temp_file_read({ tempFileName: downloaded.tempFileName }, contextB), 'persistent attachment');
+
+    const mutable = new AgentMemory();
+    try
+    {
+      await mutable.search('"uuid" = $1', [otherModel.memoryUid], { limit: 1 });
+      assert.ok(await mutable.next());
+      const beforeUpdate = AgentMemory.getSearchRevision(agentUuid);
+      mutable.description = 'Updated other model';
+      await mutable.save();
+      const beforeDelete = AgentMemory.getSearchRevision(agentUuid);
+      assert.ok(beforeDelete > beforeUpdate);
+      await mutable.delete();
+      assert.ok(AgentMemory.getSearchRevision(agentUuid) > beforeDelete);
+    }
+    finally
+    {
+      mutable.close();
+    }
+
+    const beforeReplacement = AgentMemory.getSearchRevision(agentUuid);
+    assert.deepEqual(await skill.memory_memorize({ key: 'Replace', value: 'replacement memory',
+      replaceMemoryUids: [atlas.memoryUid, secondary.memoryUid] }, contextB), { status: 'queued' });
+    const storedReplacement = await replacement.promise;
+    const afterReplacement = AgentMemory.getSearchRevision(agentUuid);
+    assert.ok(afterReplacement > beforeReplacement);
+    assert.equal((await skill.memory_remember({ query: 'replacement', mode: 'lexical' }))[0].memoryUid, storedReplacement.memoryUid);
+    assert.deepEqual(await skill.memory_remember({ query: 'Atlas', mode: 'lexical' }), []);
+    assert.deepEqual(await skill.memory_memorize({ key: 'Rejected', value: 'rejected memory',
+      replaceMemoryUids: [storedReplacement.memoryUid, foreign.memoryUid] }, contextA), { status: 'queued' });
+    await rejected.promise;
+    assert.equal(AgentMemory.getSearchRevision(agentUuid), afterReplacement);
+    assert.equal(await (async () =>
+    {
+      const memory = new AgentMemory();
+      try
+      {
+        await memory.search('"uuid" = $1', [foreign.memoryUid]);
+        return await memory.next();
+      }
+      finally
+      {
+        memory.close();
+      }
+    })(), true);
+    assert.deepEqual(await skill.memory_remember({ query: 'rejected', mode: 'lexical' }), []);
+    assert.equal((await skill.memory_remember({ query: 'replacement', mode: 'lexical' }))[0].memoryUid, storedReplacement.memoryUid);
+  }
+  finally
+  {
+    releasePreparation.resolve();
+    await agent.stop();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previousDatabase === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previousDatabase;
   }
 });

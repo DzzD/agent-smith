@@ -185,6 +185,11 @@ export class AgentEventManager
       this.agent.memoryEngine.injectEvent(this.#projectMemoryMessage(channelUid, streamId, pushedEvent),
         (limit) => this.getMemoryHistory(channelUid, streamId, limit, { beforeSequence }));
     }
+    else if (this.agent.memoryEngine && type.startsWith('input_'))
+    {
+      this.agent.memoryEngine.scheduleRecall({ type, channel: channelUid, stream: streamId },
+        (limit) => this.getMemoryHistory(channelUid, streamId, limit, { beforeSequence: pushedEvent.sequence }));
+    }
 
     return pushedEvent;
   }

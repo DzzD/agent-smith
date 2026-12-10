@@ -3,35 +3,49 @@ import { AgentMemory } from '../models/AgentMemory.js';
 
 export class DbQueryAgentMemories extends DbQueryObject
 {
-  constructor(connectionUid = 'default')
+  constructor(connectionUid = 'default', { mode, lightweight })
   {
     super('agent_smith', connectionUid);
 
-    this._query = `
+    const searchableText = `setweight(to_tsvector('simple', title), 'A')
+      || setweight(to_tsvector('simple', description), 'B')
+      || setweight(to_tsvector('simple', content), 'C')`;
+    const textQuery = `websearch_to_tsquery('simple', ${mode === 'hybrid' ? '$5' : '$1'})`;
+    const semantic = `
       WITH compatible_memory AS MATERIALIZED
       (
-        SELECT uuid, agent_uuid, stream_uuid, key, value, embedding_model, created_at, updated_at, key_embedding, value_embedding
+        SELECT uuid, description_embedding
         FROM memory
-        WHERE agent_uuid = $2
-          AND embedding_model = $3
+        WHERE agent_uuid = $2 AND embedding_model = $3 AND description_embedding IS NOT NULL
       )
-      SELECT
-        jsonb_build_object(
-          'uuid', compatible_memory.uuid,
-          'agent_uuid', compatible_memory.agent_uuid,
-          'stream_uuid', compatible_memory.stream_uuid,
-          'key', compatible_memory.key,
-          'value', compatible_memory.value,
-          'embedding_model', compatible_memory.embedding_model,
-          'created_at', compatible_memory.created_at,
-          'updated_at', compatible_memory.updated_at
-        ) AS memory,
-        1 - (key_embedding <=> $1::vector) AS key_similarity,
-        1 - (value_embedding <=> $1::vector) AS value_similarity,
-        GREATEST(1 - (key_embedding <=> $1::vector), (1 - (value_embedding <=> $1::vector)) * 0.85) AS score
-      FROM compatible_memory
+      SELECT uuid, 1 - (description_embedding <=> $1::vector) AS score FROM compatible_memory
+    `;
+    const lexical = `
+      SELECT uuid, ts_rank_cd(${searchableText}, ${textQuery}) AS score
+      FROM memory WHERE agent_uuid = $2 AND (${searchableText}) @@ ${textQuery}
+    `;
+    const hybrid = `
+      WITH semantic_scores AS (${semantic}),
+        semantic_ranked AS
+        (
+          SELECT uuid, row_number() OVER (ORDER BY score DESC, uuid) AS rank
+          FROM semantic_scores WHERE score >= $4
+        ),
+        lexical_ranked AS
+        (
+          SELECT uuid, row_number() OVER (ORDER BY score DESC, uuid) AS rank FROM (${lexical}) AS lexical_scores
+        )
+      SELECT COALESCE(semantic_ranked.uuid, lexical_ranked.uuid) AS uuid,
+        COALESCE(1.0 / (60 + semantic_ranked.rank), 0) + COALESCE(1.0 / (60 + lexical_ranked.rank), 0) AS score
+      FROM semantic_ranked FULL JOIN lexical_ranked USING (uuid)
+    `;
+    const ranked = mode === 'hybrid' ? hybrid : mode === 'lexical' ? lexical : semantic;
+    this._query = `
+      SELECT memory.uuid AS memory_uuid, memory.description, ranked.score
+        ${lightweight ? '' : ", to_jsonb(memory) - 'description_embedding' AS memory"}
+      FROM (${ranked}) AS ranked JOIN memory USING (uuid)
     `;
 
-    this.addDbObject(AgentMemory, 'memory', 'memory');
+    if (!lightweight) this.addDbObject(AgentMemory, 'memory', 'memory');
   }
 }
