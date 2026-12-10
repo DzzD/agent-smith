@@ -482,7 +482,7 @@ ${triggerState}</runtime_protocol>
         parallel_tool_calls: true,
         temperature: 1,
         top_p: 0.9,
-        // user_id: streamId,
+        user_id: streamId,
         // session_id: streamId,
         // prompt_cache_key: streamId,
         // noCache: false,
