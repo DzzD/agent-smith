@@ -103,6 +103,7 @@ export class Agent
     this.openAIUrl = openAIUrl;
     this.openAIKey = openAIKey;
     this.openAIModel = 'deepseek-v4.1-flash-scw';
+    // this.openAIModel = openAIModel;
     this.openAIStream = openAIStream;
     this.openAIClient = null;
     this.eventManager = null;
@@ -490,22 +491,20 @@ ${triggerState}</runtime_protocol>
   getModelCallOptions({ streamId })
   {
     return {
+        // session_id: streamId,
+        // prompt_cache_key: streamId,
+        // noCache: false,
+        // cache: {"ttl": 300},
+        // extra_body: {
+        //   "thinking": {"type": "disabled"}
+        // },
         tool_choice: 'auto',
         parallel_tool_calls: true,
         temperature: 1,
         top_p: 0.9,
         user_id: streamId,
-        // session_id: streamId,
-        // prompt_cache_key: streamId,
-        // noCache: false,
-        // cache: {"ttl": 300},
         reasoning_effort: 'none',
-        // extra_body: {
-        //   "thinking": {"type": "disabled"}
-        // },
-        allowed_openai_params: [
-          'reasoning_effort',
-      ],
+        allowed_openai_params: ['reasoning_effort',],
     };
   }
 
