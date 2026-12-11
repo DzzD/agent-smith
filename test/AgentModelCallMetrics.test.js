@@ -89,7 +89,9 @@ test('exposes runtime state from the previous successful model call in the same 
   t.mock.method(agent.triggerManager, 'listActiveForStream', async () => []);
   const log = t.mock.method(console, 'log', () => {});
   agent.openAIClient = agent.createOpenAIClient();
+  assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<memory_embedding_model>/);
   agent.memoryEngine = {
+    embeddingClient: { model: 'embeddings<&>' },
     getMemoryBlocks: () => ['<medium_term>\n<fact>Retained fact</fact>\n</medium_term>', '<short_term>\n<fact>Recent fact</fact>\n</short_term>'],
     getRecallBlock: (channel, streamId) => channel === 'webchat' && streamId === 'room'
       ? '<long_term_memory_index>\n  <memory uuid="atlas">Atlas\n  Notes</memory>\n</long_term_memory_index>' : undefined,
@@ -116,6 +118,7 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(firstRequest.instructions, /The <runtime_state> block uses the user role\. Other volatile blocks use the system role\./);
   assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'user']);
   assert.ok(firstRequest.input.at(-1).content.includes(`<requested_model>${agent.openAIModel}</requested_model>`));
+  assert.ok(firstRequest.input.at(-1).content.includes('<memory_embedding_model>embeddings&lt;&amp;&gt;</memory_embedding_model>'));
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
   assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
   assert.doesNotMatch(firstRequest.input.at(-1).content, /<last_successful_call/);

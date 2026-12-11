@@ -450,6 +450,11 @@ ${triggerState}</runtime_protocol>
     {
       lines.push(`  <requested_model>${AgentUtils.escapeXmlText(configuredModel)}</requested_model>`);
     }
+    const memoryEmbeddingModel = this.memoryEngine?.embeddingClient?.model;
+    if (memoryEmbeddingModel != null)
+    {
+      lines.push(`  <memory_embedding_model>${AgentUtils.escapeXmlText(memoryEmbeddingModel)}</memory_embedding_model>`);
+    }
     if (longTermIndex)
     {
       const averageCharsPerToken = this.openAIClient?.averageCharsPerToken;
