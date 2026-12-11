@@ -227,3 +227,62 @@ test('OpenAIClientSkill sends a temporary text file to chat completion without a
   assert.equal(generateOptions.input, 'Input file: prompts/large.txt\nLarge chat prompt');
   assert.deepEqual(result.files.inputTempFileNames, ['prompts/large.txt']);
 });
+
+test('OpenAIClientSkill forwards explicit chat messages and cache metadata unchanged', async (contextTest) =>
+{
+  const skill = new OpenAIClientSkill();
+  const context = { streamId: Agent.GLOBAL_STREAM_ID };
+  const model = 'test-chat-model';
+  const cacheControl = { type: 'ephemeral' };
+  const prefix = [{ role: 'system', content: [{ type: 'text', text: 'Stable document. '.repeat(600), cache_control: cacheControl }] }];
+  const messages = [...prefix, { role: 'user', content: 'First question?' }];
+  const secondMessages = [...prefix, { role: 'user', content: 'Another question?' }];
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices: [{ message: { role: 'assistant', content: 'Done' } }],
+  }));
+  contextTest.mock.method(console, 'debug', () => {});
+  skill.registerServer('test', { apiKey: 'test-key', url: 'https://example.test/' });
+  skill.registerModel('test', 'chat-model', { endpoints: ['chatCompletion'] });
+
+  await skill.open_ai_call_chat_completion({
+    model, prompt: 'Ignored prompt', instructions: 'Ignored instructions', request: { messages, cache_control: cacheControl },
+  }, context);
+  await skill.open_ai_call_chat_completion({ model, request: { messages: secondMessages, cache_control: cacheControl } }, context);
+
+  const [first, second] = fetch.mock.calls.map(({ arguments: [, options] }) => JSON.parse(options.body));
+  assert.deepEqual(first.messages, messages);
+  assert.deepEqual(second.messages, secondMessages);
+  assert.equal(JSON.stringify(first.messages[0]), JSON.stringify(second.messages[0]));
+  assert.deepEqual(first.cache_control, cacheControl);
+  assert.deepEqual(second.cache_control, cacheControl);
+  await assert.rejects(skill.open_ai_call_chat_completion({ model, request: { messages: [] } }, context), /non-empty array/);
+  await assert.rejects(skill.open_ai_call_chat_completion({ model, inputTempFileNames: ['document.txt'], request: { messages } }, context),
+    /cannot be combined/);
+});
+
+test('OpenAIClientSkill can send a stable document prefix without file headers', async (contextTest) =>
+{
+  const skill = new OpenAIClientSkill();
+  const document = 'Stable document. '.repeat(600);
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async () => Response.json({
+    choices: [{ message: { role: 'assistant', content: 'Done' } }],
+  }));
+  contextTest.mock.method(console, 'debug', () => {});
+  skill.agent = { skills: new Map([['TempFileManagerSkill', {
+    async temp_file_read()
+    {
+      return document;
+    },
+  }]]) };
+  skill.registerServer('test', { apiKey: 'test-key', url: 'https://example.test/' });
+  skill.registerModel('test', 'chat-model', { endpoints: ['chatCompletion'] });
+  const context = { streamId: Agent.GLOBAL_STREAM_ID };
+  const options = { model: 'test-chat-model', inputTempFilesBeforePrompt: true, includeInputFileHeaders: false };
+
+  await skill.open_ai_call_chat_completion({ ...options, inputTempFileNames: ['first.txt'], prompt: 'First question?' }, context);
+  await skill.open_ai_call_chat_completion({ ...options, inputTempFileNames: ['second.txt'], prompt: 'Another question?' }, context);
+
+  const [first, second] = fetch.mock.calls.map(({ arguments: [, request] }) => JSON.parse(request.body).messages);
+  assert.deepEqual(first, [{ role: 'user', content: `${document}\n\nFirst question?` }]);
+  assert.deepEqual(second, [{ role: 'user', content: `${document}\n\nAnother question?` }]);
+});

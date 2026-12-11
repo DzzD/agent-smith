@@ -211,7 +211,7 @@ Supports multiple servers with per-server and per-model configuration.`
           properties: {
             prompt: {
               type: ['string', 'null'],
-              description: 'Optional inline prompt sent before input text files. Either prompt or inputTempFileNames is required.',
+              description: 'Inline prompt. Provide prompt, inputTempFileNames, or request.messages.',
             },
             model: {
               type: 'string',
@@ -224,7 +224,7 @@ Supports multiple servers with per-server and per-model configuration.`
             request: {
               type: ['object', 'null'],
               additionalProperties: true,
-              description: 'Optional per-call request overrides.',
+              description: 'Per-call API options. request.messages sends a complete message array unchanged instead of prompt and instructions.',
             },
             timeoutMs: {
               type: ['number', 'null'],
@@ -239,11 +239,19 @@ Supports multiple servers with per-server and per-model configuration.`
               items: {
                 type: 'string',
               },
-              description: 'Optional input text files appended to prompt. Either prompt or inputTempFileNames is required.',
+              description: 'Optional input text files. Cannot be combined with request.messages.',
+            },
+            inputTempFilesBeforePrompt: {
+              type: ['boolean', 'null'],
+              description: 'Put the text files before the inline prompt for a stable prefix. Defaults to false.',
+            },
+            includeInputFileHeaders: {
+              type: ['boolean', 'null'],
+              description: 'Prefix each text file with its Input file: <path> line. Defaults to true.',
             },
             visionTempFileName: {
               type: ['string', 'null'],
-              description: 'Optional image file used for vision-capable chat models.',
+              description: 'Optional image file for vision-capable chat models. Cannot be combined with request.messages.',
             },
             outputTempFileName: {
               type: ['string', 'null'],
@@ -558,7 +566,9 @@ Supports multiple servers with per-server and per-model configuration.`
       - Inspect with open_ai_list_servers and open_ai_list_models.
       - Use open_ai_call_chat_completion for text/vision chat tasks.
       - Use open_ai_call_response to test models through the OpenAI Responses endpoint.
-      - For chat completion and response calls, provide an inline prompt, inputTempFileNames, or both. Prefer files for large prompts.
+      - For chat and Responses, use an inline prompt, inputTempFileNames, or both. Prefer files for large prompts.
+      - For a stable chat prefix, set inputTempFilesBeforePrompt to true and includeInputFileHeaders to false. Keep the document unchanged.
+      - For full chat control, send request.messages instead of prompt, instructions, or file arguments; include any provider cache markers there.
       - Use open_ai_call_embedding to create vectors for semantic search, similarity, clustering, or retrieval.
       - Use open_ai_call_image_generate to create images.
       - Use open_ai_call_image_edit to edit existing images.
@@ -798,7 +808,18 @@ Supports multiple servers with per-server and per-model configuration.`
     };
 
     const attachedVisionTempFileName = args.visionTempFileName?.trim() || null;
-    const textInput = await this._buildTextInput(args.prompt, args.inputTempFileNames, streamId, context);
+    const usesExplicitMessages = 'messages' in endpointRequest;
+    if (usesExplicitMessages && (args.inputTempFileNames?.length || attachedVisionTempFileName))
+    {
+      throw new Error('request.messages cannot be combined with inputTempFileNames or visionTempFileName.');
+    }
+
+    const textInput = usesExplicitMessages
+      ? { inputTempFileNames: [] }
+      : await this._buildTextInput(args.prompt, args.inputTempFileNames, streamId, context, {
+          filesBeforePrompt: args.inputTempFilesBeforePrompt ?? false,
+          includeFileHeaders: args.includeInputFileHeaders ?? true,
+        });
     const attachedInputTempFiles = textInput.inputTempFileNames;
     let input = textInput.input;
 
@@ -846,7 +867,7 @@ Supports multiple servers with per-server and per-model configuration.`
       signal: this._createRequestTimeoutSignal(args.timeoutMs),
     };
 
-    if (args.instructions != null && args.instructions.trim())
+    if (!usesExplicitMessages && args.instructions != null && args.instructions.trim())
     {
       options.instructions = args.instructions;
     }
@@ -962,15 +983,10 @@ Supports multiple servers with per-server and per-model configuration.`
     return result;
   }
 
-  async _buildTextInput(prompt, inputTempFileNames, streamId, context)
+  async _buildTextInput(prompt, inputTempFileNames, streamId, context, { filesBeforePrompt = false, includeFileHeaders = true } = {})
   {
     const inputSections = [];
     const attachedInputTempFileNames = [];
-
-    if (typeof prompt === 'string' && prompt.length > 0)
-    {
-      inputSections.push(prompt);
-    }
 
     if (Array.isArray(inputTempFileNames))
     {
@@ -986,7 +1002,19 @@ Supports multiple servers with per-server and per-model configuration.`
         }, { ...context, streamId });
 
         attachedInputTempFileNames.push(normalizedInputTempFileName);
-        inputSections.push(`Input file: ${normalizedInputTempFileName}\n${content}`);
+        inputSections.push(includeFileHeaders ? `Input file: ${normalizedInputTempFileName}\n${content}` : content);
+      }
+    }
+
+    if (typeof prompt === 'string' && prompt.length > 0)
+    {
+      if (filesBeforePrompt)
+      {
+        inputSections.push(prompt);
+      }
+      else
+      {
+        inputSections.unshift(prompt);
       }
     }
 

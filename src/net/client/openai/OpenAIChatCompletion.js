@@ -500,7 +500,15 @@ if ('max_completion_tokens' in options)
         ? undefined
         : options.tools;
 
-    body.messages = this.buildMessages(options);
+    if (body.messages === undefined)
+    {
+      body.messages = this.buildMessages(options);
+    }
+    else if (!Array.isArray(body.messages) || body.messages.length === 0)
+    {
+      throw new Error('request.messages must be a non-empty array.');
+    }
+
     body.tools = tools;
     body.tool_choice =
       tools != null
