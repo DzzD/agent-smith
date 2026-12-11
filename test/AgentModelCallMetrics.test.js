@@ -97,9 +97,10 @@ test('exposes runtime state from the previous successful model call in the same 
   const generate = t.mock.method(agent.openAIClient, 'generate', async (options) => ({
     ...(generate.mock.callCount() === 0 ? {
       model: 'served<&>',
+      cost: '0.0123',
       usage: { prompt_tokens: 2_000, prompt_tokens_details: { cached_tokens: 1_500 }, completion_tokens: 80 },
       metrics: { durationMs: 500, timeToFirstTokenMs: 100, outputTokensPerSecond: 200 },
-    } : {}),
+    } : generate.mock.callCount() === 2 ? { cost: 0, usage: { prompt_tokens: 200, prompt_tokens_details: { cached_tokens: 0 } } } : {}),
     request: agent.openAIClient.buildRequest(options),
     choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }],
   }));
@@ -114,7 +115,7 @@ test('exposes runtime state from the previous successful model call in the same 
   const [firstRequest] = generate.mock.calls[0].arguments;
   assert.match(firstRequest.instructions, /The <runtime_state> block uses the user role\. Other volatile blocks use the system role\./);
   assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'user']);
-  assert.match(firstRequest.input.at(-1).content, /<requested_model>deepseek-v4\.1-flash-scw<\/requested_model>/);
+  assert.ok(firstRequest.input.at(-1).content.includes(`<requested_model>${agent.openAIModel}</requested_model>`));
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);
   assert.match(firstRequest.input.at(-1).content, /compaction_target_tokens="15000"/);
   assert.doesNotMatch(firstRequest.input.at(-1).content, /<last_successful_call/);
@@ -144,20 +145,31 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(state, /<reported_model>served&lt;&amp;&gt;<\/reported_model>/);
   assert.match(state, /<last_successful_call duration_ms="\d+">/);
   assert.match(state, /<input_context tokens="2000" percent_of_limit="10\.0" source="api_usage"/);
+  assert.ok(state.includes('<cost>0.0123</cost>'));
+  assert.ok(state.includes('<prompt_cache cached_tokens="1500" hit_percent="75.0" />'));
   for (const name of ['system', 'skills', 'tools', 'messages'])
   {
     assert.match(state, new RegExp(`<${name} tokens="[1-9]\\d*" percent_of_limit="\\d+\\.\\d"`));
   }
   const { model, messages: [instructions, ...sentMessages] } = agent.openAIClient.buildRequest(firstRequest);
-  assert.equal(model, 'deepseek-v4.1-flash-scw');
+  assert.equal(model, agent.openAIModel);
   assert.deepEqual(instructions, { role: 'system', content: firstRequest.instructions });
   assert.deepEqual(sentMessages, firstRequest.input);
   const messagesWithoutMemory = sentMessages.filter(({ content }) => !content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`));
   assert.equal(messagesWithoutMemory.length, sentMessages.length - 1);
-  const messagesChars = JSON.stringify(messagesWithoutMemory).length;
-  const expectedMemoryTokens = Math.ceil((JSON.stringify(sentMessages).length - messagesChars) / agent.openAIClient.averageCharsPerToken);
+  const messagesWithoutProtocol = messagesWithoutMemory.filter(({ content }) =>
+    !content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<runtime_protocol>`));
+  assert.equal(messagesWithoutProtocol.length, messagesWithoutMemory.length - 1);
+  const messagesChars = JSON.stringify(messagesWithoutProtocol).length;
+  const withoutMemoryChars = JSON.stringify(messagesWithoutMemory).length;
+  const expectedMemoryTokens = Math.ceil((JSON.stringify(sentMessages).length - withoutMemoryChars) / agent.openAIClient.averageCharsPerToken);
+  const expectedProtocolTokens = Math.ceil((withoutMemoryChars - messagesChars) / agent.openAIClient.averageCharsPerToken);
   const expectedMessagesTokens = Math.ceil(messagesChars / agent.openAIClient.averageCharsPerToken);
   const memoryStats = state.match(/<memory tokens="[^\n]+>[\s\S]*?<\/memory>/)[0];
+  assert.deepEqual(
+    [...memoryStats.matchAll(/<(\w+) tokens="[^"]+"[^>]+\/>/g)].map(([, name]) => name),
+    ['long_term_index', 'medium_term', 'short_term'],
+  );
   assert.ok(memoryStats.includes(`<memory tokens="${expectedMemoryTokens}" percent_of_limit="${(expectedMemoryTokens / 200).toFixed(1)}">`));
   for (const [name, content] of Object.entries(expectedLevels))
   {
@@ -165,13 +177,30 @@ test('exposes runtime state from the previous successful model call in the same 
     assert.ok(memoryStats.includes(`<${name} tokens="${tokens}" percent_of_limit="${(tokens / 200).toFixed(1)}" />`));
   }
   assert.ok(state.includes(`<messages tokens="${expectedMessagesTokens}" `));
+  assert.ok(state.includes(`${memoryStats}\n      <runtime_protocol tokens="${expectedProtocolTokens}" `));
   assert.ok(!secondRequest.input.some(({ content }) => content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`)));
   const latestState = agent.buildRuntimeStatePrompt(agentInput, 'room');
   assert.match(latestState, /<input_context tokens="\d+" percent_of_limit="[\d.]+" source="estimated"/);
+  assert.doesNotMatch(latestState, /<cost>|<prompt_cache/);
   for (const name of ['memory', ...Object.keys(expectedLevels)])
   {
     assert.ok(latestState.includes(`<${name} tokens="0" percent_of_limit="0.0"`));
   }
+  agent.memoryEngine = {
+    getMemoryBlocks: () => [],
+    getRecallBlock: () => '<long_term_memory_index>Newly recalled fact</long_term_memory_index>',
+  };
+  await agent.runTask(args);
+  const [thirdRequest] = generate.mock.calls[2].arguments;
+  assert.ok(thirdRequest.input.some(({ content }) => content.includes('<long_term_index scope="current_stream">Newly recalled fact')));
+  const stateWithNewRecall = thirdRequest.input.at(-1).content;
+  assert.match(stateWithNewRecall, /<current_long_term_index tokens="[1-9]\d*" percent_of_limit="[\d.]+" source="estimated"/);
+  assert.match(stateWithNewRecall, /<long_term_index tokens="0" percent_of_limit="0\.0"/);
+  const zeroState = agent.buildRuntimeStatePrompt(agentInput, 'room');
+  assert.ok(zeroState.includes('<cost>0</cost>'));
+  assert.ok(zeroState.includes('<prompt_cache cached_tokens="0" hit_percent="0.0" />'));
+  assert.match(zeroState, /<long_term_index tokens="[1-9]\d*"/);
+  agent.memoryEngine = null;
   await agent.stop();
   assert.equal(agent.lastModelCallStats.size, 0);
   assert.doesNotMatch(agent.buildRuntimeStatePrompt(agentInput, 'room'), /<last_successful_call/);

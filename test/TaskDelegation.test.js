@@ -6,6 +6,17 @@ import { TaskInput } from '../src/inputs/TaskInput.js';
 import { WebChatInput } from '../src/inputs/WebChatInput.js';
 import { TaskSkill } from '../src/skills/ext/TaskSkill.js';
 
+test('yield ignores extra result and files outside a delegated task', async () =>
+{
+  const agent = new Agent();
+  const agentInput = new AgentInput({ source: 'webchat' });
+  const controlSkill = agent.skills.get('AgentControlSkill');
+
+  const result = await controlSkill.execute('yield_until_next_event', { result: 'Fin.', files: ['report.txt'] }, { agentInput, streamId: 'room' });
+
+  assert.deepEqual(result, { ok: true, controlAction: 'yield' });
+});
+
 test('delegation runs isolated streams in parallel and returns files before deleting child resources', async () =>
 {
   const agent = new Agent();

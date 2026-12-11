@@ -21,6 +21,7 @@ Call this tool to stop the current task and wait for the next input event.
 Do not call it while additional tool calls are still required to complete the current task.
 Never call it immediately after sending a progress message or announcing an action that still needs to be performed.
 When no useful action remains, call this tool instead of calling another tool or sending a useless, redundant, or repetitive message.
+Use empty arguments outside delegated tasks. Result and files are ignored in ordinary conversations.
 `        ,
         parameters: {
           type: 'object',

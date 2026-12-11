@@ -34,14 +34,15 @@ export class Agent
       return value === undefined ? null : Number(value);
     };
     const promptTokens = optionalNumber(usage?.prompt_tokens, usage?.input_tokens);
-    const cachedPromptTokens = optionalNumber(usage?.prompt_tokens_details?.cached_tokens, usage?.input_tokens_details?.cached_tokens);
+    const reportedCachedTokens = optionalNumber(usage?.prompt_tokens_details?.cached_tokens, usage?.input_tokens_details?.cached_tokens);
+    const cachedPromptTokens = Number.isSafeInteger(reportedCachedTokens) && reportedCachedTokens >= 0 ? reportedCachedTokens : null;
     const outputTokens = optionalNumber(usage?.completion_tokens, usage?.output_tokens);
     const reasoningTokens = optionalNumber(usage?.completion_tokens_details?.reasoning_tokens, usage?.output_tokens_details?.reasoning_tokens);
     const message = response?.choices?.[0]?.message;
     const hasReasoningContent = [message?.reasoning_content, message?.reasoning]
       .some((value) => typeof value === 'string' ? value.trim().length > 0 : value != null)
       || (Array.isArray(message?.reasoning_details) && message.reasoning_details.length > 0);
-    const cachePercent = promptTokens > 0 && cachedPromptTokens != null
+    const cachePercent = Number.isSafeInteger(promptTokens) && promptTokens > 0 && cachedPromptTokens != null && cachedPromptTokens <= promptTokens
       ? ((cachedPromptTokens / promptTokens) * 100).toFixed(1)
       : promptTokens === 0 && cachedPromptTokens === 0 ? '0.0' : null;
 
@@ -102,7 +103,7 @@ export class Agent
     }
     this.openAIUrl = openAIUrl;
     this.openAIKey = openAIKey;
-    this.openAIModel = 'deepseek-v4.1-flash-scw';
+    this.openAIModel = 'deepseek-v4.1-flash-1017-mm';
     // this.openAIModel = openAIModel;
     this.openAIStream = openAIStream;
     this.openAIClient = null;
@@ -259,6 +260,7 @@ export class Agent
   - Your default time zone is ${AgentUtils.escapeXmlText(this.timeZone)}. Use it unless the user specifies or clearly implies a different time zone.
   - Use <current_datetime> in <runtime_state> for the current time and relative dates, not conversation timestamps.
   - Use <runtime_state> to answer questions about your model and context. Its metrics describe the last successful call in this stream, not the current call.
+  - When present, <current_long_term_index> estimates the recall index in the current request, separately from the previous call's memory metrics.
   - <current_stream_members> describes the participants in the current conversation, excluding you. Use its count to distinguish direct and group conversations.
   - With one interlocutor, messages are generally addressed to you. In a group, they may be addressed to other participants.
   - In groups, avoid unnecessary interventions. Participate when explicitly addressed or when your contribution is genuinely relevant.
@@ -429,7 +431,7 @@ ${triggerState}</runtime_protocol>
     return { reservedTokens, inputBudget, targetSize };
   }
 
-  buildRuntimeStatePrompt(agentInput, streamId)
+  buildRuntimeStatePrompt(agentInput, streamId, longTermIndex = null)
   {
     const streamKey = this.getStreamKey(agentInput, streamId);
     const stats = this.lastModelCallStats.get(streamKey);
@@ -448,27 +450,46 @@ ${triggerState}</runtime_protocol>
     {
       lines.push(`  <requested_model>${AgentUtils.escapeXmlText(configuredModel)}</requested_model>`);
     }
+    if (longTermIndex)
+    {
+      const averageCharsPerToken = this.openAIClient?.averageCharsPerToken;
+      if (Number.isFinite(averageCharsPerToken) && averageCharsPerToken > 0)
+      {
+        const tokens = Math.ceil((JSON.stringify(longTermIndex).length - 2) / averageCharsPerToken);
+        if (tokens !== lastCall?.sections.memory.levels.long_term_index)
+        {
+          lines.push(`  <current_long_term_index tokens="${tokens}" percent_of_limit="${percent(tokens)}" source="estimated" />`);
+        }
+      }
+    }
     if (lastCall)
     {
-      const { model, promptTokens, estimatedPromptTokens, durationMs, sections } = lastCall;
+      const { model, promptTokens, cachedPromptTokens, cachePercent, cost, estimatedPromptTokens, durationMs, sections } = lastCall;
       const inputTokens = promptTokens ?? estimatedPromptTokens;
       const source = promptTokens == null ? 'estimated' : 'api_usage';
       lines.push(`  <last_successful_call duration_ms="${durationMs}">`);
       if (model != null) lines.push(`    <reported_model>${AgentUtils.escapeXmlText(model)}</reported_model>`);
       lines.push(`    <input_context tokens="${inputTokens}" percent_of_limit="${percent(inputTokens)}" source="${source}" />`);
+      if (cost != null) lines.push(`    <cost>${cost}</cost>`);
+      if (cachedPromptTokens != null)
+      {
+        const hitPercent = cachePercent == null ? '' : ` hit_percent="${cachePercent}"`;
+        lines.push(`    <prompt_cache cached_tokens="${cachedPromptTokens}"${hitPercent} />`);
+      }
       lines.push('    <estimated_input_sections>');
-      const { memory, ...otherSections } = sections;
+      const { memory, runtime_protocol: runtimeProtocolTokens, ...otherSections } = sections;
       for (const [name, tokens] of Object.entries(otherSections))
       {
         lines.push(`      <${name} tokens="${tokens}" percent_of_limit="${percent(tokens)}" />`);
       }
       lines.push(`      <memory tokens="${memory.tokens}" percent_of_limit="${percent(memory.tokens)}">`);
-      for (const name of ['short_term', 'medium_term', 'long_term_index'])
+      for (const name of ['long_term_index', 'medium_term', 'short_term'])
       {
         const tokens = memory.levels[name] ?? 0;
         lines.push(`        <${name} tokens="${tokens}" percent_of_limit="${percent(tokens)}" />`);
       }
       lines.push('      </memory>');
+      lines.push(`      <runtime_protocol tokens="${runtimeProtocolTokens}" percent_of_limit="${percent(runtimeProtocolTokens)}" />`);
       lines.push('    </estimated_input_sections>', '  </last_successful_call>');
     }
     return [...lines, '</runtime_state>'].join('\n');
@@ -580,10 +601,6 @@ ${triggerState}</runtime_protocol>
       if (context?.agentInput?.finishDelegation)
       {
         await context.agentInput.finishDelegation(context.streamId, args);
-      }
-      else if (args?.result !== undefined || args?.files !== undefined)
-      {
-        throw new Error('Result and files are only accepted when ending a delegated task.');
       }
       return {
         ok: true,
@@ -871,6 +888,7 @@ ${triggerState}</runtime_protocol>
       await agentInput.startSubTask(streamId, thinkingLabel, thinkingTaskUid, thinkingLabel);
       let response;
       let modelError = null;
+      let modelCost = null;
       const logLabel = `[Agent LLM] [${agentInput.source}/${streamId}] #${iterationNumber}`;
       const callStartedAt = performance.now();
       const gap = previousModelCallEndedAt === null ? 'n/a' : `${Math.round(callStartedAt - previousModelCallEndedAt)}ms`;
@@ -880,32 +898,42 @@ ${triggerState}</runtime_protocol>
         response = await this.openAIClient.generate(options);
         previousModelCallEndedAt = performance.now();
         const durationMs = Math.round(previousModelCallEndedAt - callStartedAt);
+        const rawModelCost = response?.cost;
+        const numericModelCost = Number(rawModelCost);
+        modelCost = rawModelCost != null && Number.isFinite(numericModelCost) && numericModelCost >= 0 ? numericModelCost : null;
         const { promptTokens, cachedPromptTokens, outputTokens, cachePercent, hasReasoning, reasoningTokens } = Agent.getModelCallMetrics(response);
         const { durationMs: httpDurationMs, timeToFirstTokenMs, outputTokensPerSecond } = response?.metrics ?? {};
         const sentRequest = response?.request;
         const sentTools = sentRequest?.tools ?? options.tools;
         const sentMessages = sentRequest?.messages?.filter(({ role, content }) =>
           role !== 'system' || (typeof content === 'string' && content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n`))) ?? options.input;
-        const { memoryMessage, memorySections } = context;
-        const memoryIndex = memoryMessage ? sentMessages.findLastIndex(({ role, content }) =>
-          role === memoryMessage.role && content === memoryMessage.content) : -1;
-        const memoryChars = memoryIndex < 0 ? 0 : JSON.stringify(sentMessages[memoryIndex]).length + Number(sentMessages.length > 1);
+        const { memoryMessage, memorySections, runtimeProtocolMessage } = context;
+        const findSentMessage = (expected) => expected && sentMessages.findLast(({ role, content }) =>
+          role === expected.role && content === expected.content);
+        const sentMemory = findSentMessage(memoryMessage);
+        const sentProtocol = findSentMessage(runtimeProtocolMessage);
+        const memoryChars = sentMemory ? JSON.stringify(sentMemory).length + Number(sentMessages.length > 1) : 0;
+        const protocolChars = sentProtocol ? JSON.stringify(sentProtocol).length + Number(sentMessages.length - Number(Boolean(sentMemory)) > 1) : 0;
         const skillsPrompt = context.skillsPrompt ?? '';
         const estimate = (chars) => Math.ceil(chars / averageCharsPerToken);
-        const memoryLevels = memoryIndex < 0 ? {} : Object.fromEntries(Object.entries(memorySections).map(([name, section]) =>
+        const memoryLevels = !sentMemory ? {} : Object.fromEntries(Object.entries(memorySections).map(([name, section]) =>
           [name, estimate(JSON.stringify(section).length - 2)]));
         const lastSuccessfulCall = {
           requestedModel: sentRequest?.model ?? options.model ?? options.request?.model ?? this.openAIClient.request?.model ?? this.openAIModel,
           model: response?.model,
           promptTokens: Number.isSafeInteger(promptTokens) && promptTokens >= 0 ? promptTokens : null,
+          cachedPromptTokens,
+          cachePercent,
+          cost: modelCost,
           estimatedPromptTokens: contextSize,
           durationMs,
           sections: {
             system: estimate((options.instructions ?? '').length - skillsPrompt.length),
             skills: estimate(skillsPrompt.length),
             tools: sentTools?.length ? estimate(JSON.stringify(sentTools).length) : 0,
-            messages: estimate(JSON.stringify(sentMessages).length - memoryChars),
+            messages: estimate(JSON.stringify(sentMessages).length - memoryChars - protocolChars),
             memory: { tokens: estimate(memoryChars), levels: memoryLevels },
+            runtime_protocol: estimate(protocolChars),
           },
         };
         this.lastModelCallStats.set(streamKey, { lastSuccessfulCall });
@@ -926,13 +954,10 @@ ${triggerState}</runtime_protocol>
         modelError = error;
       }
       const thinkingStatus = modelError ? 'failed' : 'success';
-      const rawModelCost = modelError ? null : response?.cost;
-      const numericModelCost = Number(rawModelCost);
-      const modelCost = rawModelCost != null && Number.isFinite(numericModelCost) && numericModelCost >= 0 ? numericModelCost : null;
 
       try
       {
-        await agentInput.endSubTask(streamId, thinkingTaskUid, thinkingStatus, modelCost);
+        await agentInput.endSubTask(streamId, thinkingTaskUid, thinkingStatus, modelError ? null : modelCost);
       }
       catch (endSubTaskError)
       {
@@ -1266,15 +1291,17 @@ ${triggerState}</runtime_protocol>
     const memoryMessage = memoryBlocksToInject.length ? volatileMessage(['<memory>', ...memoryBlocksToInject, '</memory>'].join('\n')) : null;
     if (memoryMessage) userPrompt.push(memoryMessage);
 
-    const runtimePrompt = AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId));
+    const runtimeProtocolMessage = volatileMessage(AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId)));
     const runtimeStateRole = this.runtimeStateMessageRole ?? this.volatileMessageRole;
-    userPrompt.push(volatileMessage(runtimePrompt), volatileMessage(this.buildRuntimeStatePrompt(input, streamId), runtimeStateRole));
+    const runtimeState = this.buildRuntimeStatePrompt(input, streamId, memorySections.long_term_index);
+    userPrompt.push(runtimeProtocolMessage, volatileMessage(runtimeState, runtimeStateRole));
 
     return {
       systemPrompt,
       skillsPrompt,
       memoryMessage,
       memorySections,
+      runtimeProtocolMessage,
       userPrompt,
       loadedSkillNames,
       streamEventsPrompt: resolvedStreamEventsPrompt,
