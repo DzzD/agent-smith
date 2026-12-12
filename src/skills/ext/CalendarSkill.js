@@ -16,7 +16,7 @@ export class CalendarSkill extends AgentSkill
         runAt: { type: ['string', 'null'], description: 'One-shot ISO 8601 timestamp including Z or an explicit UTC offset.' },
         startAt: { type: ['string', 'null'], description: 'First recurring occurrence, in local time without offset.' },
         timeZone: { type: ['string', 'null'], description: 'IANA time zone such as Europe/Paris.' },
-        rrule: { type: ['string', 'null'], description: 'Recurrence rule such as FREQ=WEEKLY;BYDAY=TU;COUNT=4.' },
+        rrule: { type: ['string', 'null'], description: 'RRULE such as FREQ=HOURLY;INTERVAL=2 or FREQ=MONTHLY;BYDAY=1MO.' },
       },
       required: ['kind'],
       additionalProperties: false,
@@ -73,11 +73,12 @@ export class CalendarSkill extends AgentSkill
     - Use calendar_schedule for reminders or future work. Write self-contained free-text instructions in the user's language.
     - For relative times such as "in 20 minutes" or "tomorrow", use <current_datetime> at the end of the context, not conversation timestamps.
     - For one-shot events use kind=once and runAt with a UTC offset, e.g. 2026-12-08T15:00:00+01:00.
-    - For repeated events use kind=recurring, startAt without offset, timeZone (e.g. Europe/Paris), and rrule without an RRULE: prefix.
+    - For repeated events use kind=recurring, startAt without offset, timeZone (e.g. Europe/Paris), and an RRULE matching the requested cadence.
     - startAt must be the first actual occurrence and match the rule. Use the agent's default time zone unless the user specifies another.
+    - Any RRULE frequency is supported, from SECONDLY to YEARLY. Every two hours: FREQ=HOURLY;INTERVAL=2.
     - Every day: FREQ=DAILY. Four Tuesdays: FREQ=WEEKLY;BYDAY=TU;COUNT=4. Every other Tuesday: FREQ=WEEKLY;INTERVAL=2;BYDAY=TU.
     - The fifteenth of every month: FREQ=MONTHLY;BYMONTHDAY=15. Weekdays use MO,TU,WE,TH,FR,SA,SU.
-    - COUNT includes the first occurrence. Omit COUNT for unlimited repetition. Missed or failed runs are not retried.
+    - COUNT includes the first occurrence. Use COUNT or UNTIL to end the recurrence. Missed or failed runs are not retried.
     - When the user expects a reminder or answer, set replyTo to the requested source and streamId, normally the requesting conversation.
     - Only set a real communication destination; never assume a chat name is a streamId. Use the destination channel's own messaging tool when due.
     - Without replyTo, perform the work and record the result using calendar_record_result; do not guess a delivery destination.

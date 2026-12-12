@@ -4,7 +4,6 @@ import rrulePackage from 'rrule';
 export class CalendarSchedule
 {
   static #localPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
-  static #ruleParts = /^(?:FREQ=(?:DAILY|WEEKLY|MONTHLY)|INTERVAL=[1-9]\d{0,8}|COUNT=[1-9]\d{0,8}|BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*|BYMONTHDAY=(?:[1-9]|[12]\d|3[01])(?:,(?:[1-9]|[12]\d|3[01]))*)$/;
 
   constructor({ kind, runAt, startAt, timeZone, rrule } = {})
   {
@@ -23,25 +22,43 @@ export class CalendarSchedule
     {
       throw new Error('A recurring schedule requires a local startAt and an IANA timeZone.');
     }
-    const parts = typeof rrule === 'string' && rrule.length <= 256 ? rrule.split(';') : [];
-    const keys = parts.map(part => part.split('=')[0]);
-    if (!keys.includes('FREQ') || new Set(keys).size !== keys.length ||     !parts.every(part => CalendarSchedule.#ruleParts.test(part)))
+    const rule = typeof rrule === 'string' ? rrule.trim().replace(/^RRULE:/i, '') : '';
+    const parts = rule.split(';');
+    const keys = parts.map(part => part.split('=')[0].toUpperCase());
+    if (!keys.includes('FREQ') || new Set(keys).size !== keys.length || keys.some(key => key === 'DTSTART' || key === 'TZID') ||
+        !parts.every(part => /^[A-Z]+=[^=:\s]+$/i.test(part)))
     {
-      throw new Error('Use a DAILY, WEEKLY or MONTHLY RRULE with optional INTERVAL, COUNT, BYDAY or BYMONTHDAY.');
+      throw new Error('Provide a single RRULE with a FREQ and no duplicate parts. Use startAt and timeZone for the start and time zone.');
     }
-        const { RRule } = rrulePackage;
-    const options = RRule.parseString(rrule);
-    if ((keys.includes('BYDAY') && options.freq !== RRule.WEEKLY) || (keys.includes('BYMONTHDAY') && options.freq !== RRule.MONTHLY))
+    const { RRule } = rrulePackage;
+    const options = RRule.parseString(rule);
+    if (!Number.isInteger(options.freq) || !RRule.FREQUENCIES[options.freq]) throw new Error('Invalid RRULE frequency.');
+    for (const key of ['interval', 'count'])
     {
-      throw new Error('Use BYDAY for weekly schedules and BYMONTHDAY for monthly schedules.');
+      if (options[key] !== undefined && (!Number.isSafeInteger(options[key]) || options[key] < 1))
+      {
+        throw new Error(`RRULE ${key.toUpperCase()} must be a positive integer.`);
+      }
     }
     const local = Temporal.PlainDateTime.from(startAt);
+    for (const [key, max, startValue] of [['byhour', 23, local.hour], ['byminute', 59, local.minute], ['bysecond', 59, local.second]])
+    {
+      if (options[key] === undefined) continue;
+      const values = [].concat(options[key]);
+      if (values.some(value => !Number.isInteger(value) || value < 0 || value > max))
+      {
+        throw new Error(`RRULE ${key.toUpperCase()} values must be integers between 0 and ${max}.`);
+      }
+      if (!values.includes(startValue)) throw new Error('startAt must exist in the selected time zone and match RRULE.');
+    }
     this.timeZone = timeZone;
     this.firstAt = this.#toInstant(local);
     this.remaining = options.count ?? null;
+    this.untilInstant = parts.some(part => /^UNTIL=.*Z$/i.test(part)) ? options.until : null;
     const dtstart = new Date(local.toZonedDateTime('UTC').epochMilliseconds);
-    this.rule = new RRule({ ...options, dtstart, count: null }, true);
-    if (!this.firstAt || this.rule.after(dtstart, true)?.getTime() !== dtstart.getTime())
+    this.rule = new RRule({ ...options, dtstart, count: null, until: this.untilInstant ? null : options.until }, true);
+    if (!this.firstAt || (this.untilInstant && this.firstAt > this.untilInstant) ||
+      this.rule.after(dtstart, true)?.getTime() !== dtstart.getTime())
     {
       throw new Error('startAt must exist in the selected time zone and match RRULE.');
     }
@@ -56,7 +73,7 @@ export class CalendarSchedule
 
   nextAfter(at)
   {
-    if (!this.rule) return null;
+    if (!this.rule || (this.untilInstant && at >= this.untilInstant)) return null;
     const local = Temporal.Instant.fromEpochMilliseconds(at.getTime()).toZonedDateTimeISO(this.timeZone).toPlainDateTime();
     let cursor = new Date(local.toZonedDateTime('UTC').epochMilliseconds);
     while (true)
@@ -65,7 +82,7 @@ export class CalendarSchedule
       if (!cursor) return null;
       const candidate = Temporal.Instant.fromEpochMilliseconds(cursor.getTime()).toZonedDateTimeISO('UTC').toPlainDateTime();
       const instant = this.#toInstant(candidate);
-      if (instant) return instant;
+      if (instant && instant > at) return this.untilInstant && instant > this.untilInstant ? null : instant;
     }
   }
 }

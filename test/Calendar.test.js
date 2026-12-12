@@ -18,6 +18,38 @@ test('weekly recurrence keeps the local hour across DST and rejects mismatched s
   assert.throws(() => new CalendarSchedule({ ...once, runAt: '2026-10-27T15:00:00' }), /UTC offset/);
 });
 
+test('calendar accepts short intervals, yearly rules and ordinal weekdays', () =>
+{
+  for (const [rrule, expected] of [
+    ['FREQ=SECONDLY;INTERVAL=12', '2026-01-05T09:00:12.000Z'],
+    ['FREQ=MINUTELY;INTERVAL=7', '2026-01-05T09:07:00.000Z'],
+    ['FREQ=HOURLY;INTERVAL=2', '2026-01-05T11:00:00.000Z'],
+    ['FREQ=DAILY;BYDAY=MO,WE,FR', '2026-01-07T09:00:00.000Z'],
+    ['RRULE:FREQ=MONTHLY;BYDAY=1MO', '2026-02-02T09:00:00.000Z'],
+    ['FREQ=YEARLY;BYMONTH=1;BYDAY=1MO', '2027-01-04T09:00:00.000Z'],
+  ])
+  {
+    const schedule = new CalendarSchedule({ ...recurring, startAt: '2026-01-05T10:00:00', rrule });
+    assert.equal(schedule.nextAfter(schedule.firstAt).toISOString(), expected, rrule);
+  }
+  assert.throws(() => new CalendarSchedule({ ...recurring, rrule: 'FREQ=HOURLY;INTERVAL=-1' }), /positive integer/);
+  assert.throws(() => new CalendarSchedule({ ...recurring, rrule: 'FREQ=HOURLY;BYHOUR=24' }), /BYHOUR values/);
+  assert.throws(() => new CalendarSchedule({ ...recurring, rrule: 'FREQ=HOURLY;INTERVAL=2;BYHOUR=16' }), /match RRULE/);
+  assert.throws(() => new CalendarSchedule({ ...recurring, rrule: 'FREQ=UNKNOWN' }), /Invalid RRULE frequency/);
+});
+
+test('a UTC UNTIL ends the recurrence at the correct instant across DST', () =>
+{
+  const schedule = new CalendarSchedule({
+    ...recurring, startAt: '2026-10-24T10:00:00', rrule: 'FREQ=DAILY;UNTIL=20261025T090000Z',
+  });
+  assert.equal(schedule.firstAt.toISOString(), '2026-10-24T08:00:00.000Z');
+  const last = schedule.nextAfter(schedule.firstAt);
+  assert.equal(last.toISOString(), '2026-10-25T09:00:00.000Z');
+  assert.equal(schedule.nextAfter(last), null);
+  assert.throws(() => new CalendarSchedule({ ...recurring, rrule: 'FREQ=DAILY;UNTIL=20261020T120000Z' }), /match RRULE/);
+});
+
 test('calendar consumes missed and interrupted occurrences and retains a running one-shot until completion', async (t) =>
 {
   let now = new Date('2026-10-27T13:00Z');
