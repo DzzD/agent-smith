@@ -320,21 +320,30 @@ test('MemoryEngine persists promotions, retries failed filters, and queues perma
   t.mock.method(AgentAgent, 'loadShortMemory', async () => snapshot);
   t.mock.method(AgentAgent, 'saveShortMemory', async (agentUuid, value) => { snapshot = value; });
   const errors = t.mock.method(console, 'error', () => {});
+  const maintenanceErrors = () => errors.mock.calls.filter(({ arguments: args }) => args[0] === '[MemoryEngine] Failed to maintain memory:');
   const filterCalls = [];
   const llm = {
     async generate({ messages })
     {
-      if (messages.length === 3) return { assistant_text: '{"fact":null}' };
       const { outgoing } = JSON.parse(messages[1].content);
+      if (!outgoing) return { assistant_text: '{"fact":null}' };
       filterCalls.push(outgoing);
-      if (filterCalls.length === 1) return { assistant_text: '{"keep":[99]}' };
+      assert.match(messages[0].content, /Copy only the numeric integer ids from outgoing/);
       if (messages[0].content.includes('short-term facts'))
       {
         assert.equal(outgoing.length, 3);
+        if (filterCalls.length === 1) return { assistant_text: '{"keep":[99]}' };
+        if (filterCalls.length === 2)
+        {
+          assert.match(messages[2].content, /integer ids from 0 to 2/);
+          return { assistant_text: '{"keep":[99]}' };
+        }
         return { assistant_text: '{"keep":[0,1]}' };
       }
       assert.match(messages[0].content, /deserve permanent memory/);
       assert.deepEqual(outgoing, [{ id: 0, fact: durable.xml }]);
+      if (messages.length === 2) return { assistant_text: '{"keep":[0,2]}' };
+      assert.match(messages[2].content, /integer ids from 0 to 0/);
       return { assistant_text: '{"keep":[0,0]}' };
     },
   };
@@ -348,7 +357,7 @@ test('MemoryEngine persists promotions, retries failed filters, and queues perma
   await engine.start();
   await setImmediate();
   assert.deepEqual(snapshot, [durable, duplicate, transient]);
-  assert.match(errors.mock.calls[0].arguments[1].message, /Invalid memory filter selection/);
+  assert.match(maintenanceErrors()[0].arguments[1].message, /Invalid memory filter selection/);
   engine.injectEvent({ channel: 'matrix', stream: 'room' });
   await setImmediate();
   assert.deepEqual(snapshot, { shortTerm: [], mediumTerm: [{ ...durable, createdAt: now }] });
@@ -358,6 +367,8 @@ test('MemoryEngine persists promotions, retries failed filters, and queues perma
   await setImmediate();
   assert.deepEqual(snapshot, []);
   assert.deepEqual(enqueue.mock.calls[0].arguments, [{ fact: { ...durable, createdAt: now } }]);
+  assert.equal(filterCalls.length, 5);
+  assert.equal(maintenanceErrors().length, 1);
   assert.equal(enqueue.mock.callCount(), 1);
   assert.deepEqual(engine.getMemoryBlocks(), []);
 });
