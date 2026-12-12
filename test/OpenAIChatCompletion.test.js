@@ -4,6 +4,40 @@ import { Agent } from '../src/Agent.js';
 import { OpenAIChatCompletion } from '../src/net/client/openai/OpenAIChatCompletion.js';
 import { OpenAIClientSkill } from '../src/skills/beta/OpenAIClientSkill.js';
 
+test('OpenAIClientSkill queries live model metadata without registering models', async (contextTest) =>
+{
+  const skill = new OpenAIClientSkill();
+  skill.registerServer('catalog', { apiKey: 'test-key', url: 'https://example.test/v1/' });
+  skill.registerModel('catalog', 'local-only', { endpoints: ['chatCompletion'] });
+  const models = [
+    { id: 'chat-model', pricing: { input: '0.000001', output: '0.000003' }, context_length: 64000, capabilities: { chat: true } },
+    { id: 'embedding-model', owned_by: 'provider' },
+  ];
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    assert.equal(url, 'https://example.test/v1/models');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.Authorization, 'Bearer test-key');
+    return Response.json({ object: 'list', data: models });
+  });
+
+  const context = { streamId: 'catalog-test-stream' };
+  const before = await skill.open_ai_list_models({ server: 'catalog' }, context);
+  const catalog = await skill.open_ai_query_server_models({ server: 'catalog' }, context);
+  assert.equal(catalog.count, 2);
+  assert.deepEqual(catalog.models, models);
+  const filtered = await skill.open_ai_query_server_models({ server: 'catalog', modelId: 'chat-model' }, context);
+  assert.equal(filtered.count, 1);
+  assert.deepEqual(filtered.models, [models[0]]);
+  assert.deepEqual(await skill.open_ai_list_models({ server: 'catalog' }, context), before);
+  await assert.rejects(skill.open_ai_query_server_models({ server: 'missing' }, context), /not registered/);
+  assert.equal(fetch.mock.callCount(), 2);
+
+  const imported = await skill.open_ai_load_server_models({ server: 'catalog', chatCompletionOnly: false }, context);
+  assert.deepEqual(imported.registered, ['catalog-chat-model', 'catalog-embedding-model']);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
 test('OpenAIChatCompletion logs message character and estimated token counts with the role', () =>
 {
   const client = new OpenAIChatCompletion({ apiKey: 'test-key', averageCharsPerToken: 4 });

@@ -172,6 +172,20 @@ Supports multiple servers with per-server and per-model configuration.`
       },
       {
         type: 'function',
+        name: 'open_ai_query_server_models',
+        description: 'Queries a registered server’s /v1/models catalog without importing models. Returns provider metadata, including pricing when available.',
+        parameters: {
+          type: 'object',
+          properties: {
+            server: { type: 'string', description: 'Registered server key.' },
+            modelId: { type: ['string', 'null'], description: 'Optional exact provider model ID to look up in the catalog.' },
+          },
+          required: ['server'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'open_ai_list_servers',
         description: 'Lists registered servers with base URL and model count.',
         parameters: {
@@ -559,7 +573,8 @@ Supports multiple servers with per-server and per-model configuration.`
   get usage()
   {
     return `
-      - To get the full list of models available from a server, use open_ai_load_server_models.
+      - Use open_ai_query_server_models to read a server's live catalog and provider metadata, including pricing when supplied, without registering models.
+      - If the server does not provide prices, report them as unavailable rather than estimating them.
       - Register servers with open_ai_register_server.
       - Register models with open_ai_register_model.
       - Optionally import models with open_ai_load_server_models.
@@ -594,6 +609,7 @@ Supports multiple servers with per-server and per-model configuration.`
       open_ai_list_servers: '📋 listing OpenAI servers',
       open_ai_list_models: '📋 listing OpenAI models',
       open_ai_load_server_models: '📥 loading OpenAI server models',
+      open_ai_query_server_models: '📋 querying OpenAI server models',
     }[toolName];
 
     if (toolNameReadable == null)
@@ -672,6 +688,7 @@ Supports multiple servers with per-server and per-model configuration.`
       }
 
       case 'open_ai_load_server_models':
+      case 'open_ai_query_server_models':
       {
         toolArgsReadable = AgentUtils.stringStrimLeft(args?.server, 64);
         break;
@@ -720,6 +737,16 @@ Supports multiple servers with per-server and per-model configuration.`
       config: args.config,
       chatCompletionOnly: args.chatCompletionOnly,
     }, this._resolveStreamId(context.streamId));
+  }
+
+  async open_ai_query_server_models(args, context = {})
+  {
+    const server = AgentUtils.normalizeRequiredString(args.server, 'server');
+    const modelId = args.modelId == null ? null : AgentUtils.normalizeRequiredString(args.modelId, 'modelId');
+    const { endpointUrl, models } = await this._loadServerModelCatalog(server, this._resolveStreamId(context.streamId));
+    const matchingModels = modelId === null ? models : models.filter(model => this._extractModelId(model) === modelId);
+
+    return { success: true, server, endpointUrl, count: matchingModels.length, models: matchingModels };
   }
 
   async open_ai_list_servers(args = {}, context = {})
@@ -1482,17 +1509,13 @@ Supports multiple servers with per-server and per-model configuration.`
     return this.agent.skills.get('TempFileManagerSkill');
   }
 
-  async registerServerModels(server, config = {}, streamId = Agent.GLOBAL_STREAM_ID)
+  async _loadServerModelCatalog(server, streamId)
   {
-    const normalizedStreamId = this._resolveStreamId(streamId);
-    const normalizedServer = AgentUtils.normalizeRequiredString(server, 'server');
-
-    this._upsertServerConfig(normalizedServer, config, normalizedStreamId);
-    const serverConfig = this._getServerConfig(normalizedServer, normalizedStreamId);
+    const serverConfig = this._getServerConfig(server, streamId);
 
     if (!String(serverConfig.url ?? '').trim())
     {
-      throw new Error(`Missing url for server "${normalizedServer}" while loading /models.`);
+      throw new Error(`Missing url for server "${server}" while loading /models.`);
     }
 
     const openAIClient = new OpenAIClient({
@@ -1501,7 +1524,17 @@ Supports multiple servers with per-server and per-model configuration.`
     });
 
     const { endpointUrl, payload } = await openAIClient.getModels();
-    const candidateModels = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
+    const models = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
+    return { endpointUrl, models };
+  }
+
+  async registerServerModels(server, config = {}, streamId = Agent.GLOBAL_STREAM_ID)
+  {
+    const normalizedStreamId = this._resolveStreamId(streamId);
+    const normalizedServer = AgentUtils.normalizeRequiredString(server, 'server');
+
+    this._upsertServerConfig(normalizedServer, config, normalizedStreamId);
+    const { endpointUrl, models: candidateModels } = await this._loadServerModelCatalog(normalizedServer, normalizedStreamId);
     const chatCompletionOnly = config.chatCompletionOnly !== false;
     const defaultEndpoints = Array.isArray(config.endpoints) && config.endpoints.length
       ? config.endpoints
