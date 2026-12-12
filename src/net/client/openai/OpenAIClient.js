@@ -100,6 +100,16 @@ export class OpenAIClient
     });
   }
 
+  async getModelInfo()
+  {
+    const endpointUrl = new URL(this.url);
+    const basePath = endpointUrl.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
+    endpointUrl.pathname = `${basePath}/model/info`;
+    endpointUrl.search = '';
+    endpointUrl.hash = '';
+    return await this._getJsonAtUrl(endpointUrl.toString(), { errorContext: 'Unable to load LiteLLM model info' });
+  }
+
   _buildEndpointUrl(endpointPath = '')
   {
     const normalizedBaseUrl = String(this.url ?? '').trim() || 'https://api.openai.com/';
@@ -180,9 +190,13 @@ export class OpenAIClient
     throw new Error(`${context}${endpointLabel}: ${response.status} ${response.statusText}${details ? ` - ${details}` : ''}`);
   }
 
-  async getJson(endpointPath, { headers = {}, errorContext = 'OpenAI GET failed' } = {})
+  async getJson(endpointPath, options = {})
   {
-    const endpointUrl = this._buildEndpointUrl(endpointPath);
+    return await this._getJsonAtUrl(this._buildEndpointUrl(endpointPath), options);
+  }
+
+  async _getJsonAtUrl(endpointUrl, { headers = {}, errorContext = 'OpenAI GET failed' } = {})
+  {
     const response = await fetch(endpointUrl, {
       method: 'GET',
       headers: this._buildHeaders({ headers }),

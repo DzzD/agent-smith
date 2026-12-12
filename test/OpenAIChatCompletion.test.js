@@ -38,6 +38,34 @@ test('OpenAIClientSkill queries live model metadata without registering models',
   assert.equal(fetch.mock.callCount(), 3);
 });
 
+test('OpenAIClientSkill reads LiteLLM model info without exposing routing configuration', async (contextTest) =>
+{
+  const skill = new OpenAIClientSkill();
+  skill.registerServer('litellm', { apiKey: 'test-key', url: 'https://example.test/proxy/v1/' });
+  const modelInfo = { input_cost_per_token: 0, output_cost_per_token: 0.000003, max_input_tokens: 64000, supports_vision: true };
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    assert.equal(url, 'https://example.test/proxy/model/info');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.Authorization, 'Bearer test-key');
+    return Response.json({ data: [
+      { model_name: 'public-model', model_info: { ...modelInfo, internal: 'private' }, litellm_params: { api_key: 'private' } },
+      { model_name: 'other-model', model_info: {} },
+    ] });
+  });
+
+  const context = { streamId: 'catalog-test-stream' };
+  const args = { server: 'litellm', endpoint: '/model/info' };
+  const catalog = await skill.open_ai_query_server_models(args, context);
+  assert.equal(catalog.count, 2);
+  assert.deepEqual(catalog.models, [{ id: 'public-model', model_info: modelInfo }, { id: 'other-model', model_info: {} }]);
+  const filtered = await skill.open_ai_query_server_models({ ...args, modelId: 'public-model' }, context);
+  assert.deepEqual(filtered.models, [catalog.models[0]]);
+  assert.deepEqual((await skill.open_ai_list_models({ server: 'litellm' }, context)).models, []);
+  await assert.rejects(skill.open_ai_query_server_models({ ...args, endpoint: '/settings' }, context), /catalog endpoint/);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test('OpenAIChatCompletion logs message character and estimated token counts with the role', () =>
 {
   const client = new OpenAIChatCompletion({ apiKey: 'test-key', averageCharsPerToken: 4 });

@@ -173,12 +173,16 @@ Supports multiple servers with per-server and per-model configuration.`
       {
         type: 'function',
         name: 'open_ai_query_server_models',
-        description: 'Queries a registered server’s /v1/models catalog without importing models. Returns provider metadata, including pricing when available.',
+        description: 'Queries /v1/models or LiteLLM /model/info without importing models. Returns metadata and pricing when available.',
         parameters: {
           type: 'object',
           properties: {
             server: { type: 'string', description: 'Registered server key.' },
             modelId: { type: ['string', 'null'], description: 'Optional exact provider model ID to look up in the catalog.' },
+            endpoint: {
+              type: 'string', enum: ['/v1/models', '/model/info'],
+              description: 'Catalog route. Defaults to /v1/models. Use /model/info for detailed LiteLLM metadata.',
+            },
           },
           required: ['server'],
           additionalProperties: false,
@@ -574,6 +578,7 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     return `
       - Use open_ai_query_server_models to read a server's live catalog and provider metadata, including pricing when supplied, without registering models.
+      - On LiteLLM, set endpoint to /model/info for detailed pricing, limits and capabilities. Other servers may not support this route.
       - If the server does not provide prices, report them as unavailable rather than estimating them.
       - Register servers with open_ai_register_server.
       - Register models with open_ai_register_model.
@@ -743,7 +748,9 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const server = AgentUtils.normalizeRequiredString(args.server, 'server');
     const modelId = args.modelId == null ? null : AgentUtils.normalizeRequiredString(args.modelId, 'modelId');
-    const { endpointUrl, models } = await this._loadServerModelCatalog(server, this._resolveStreamId(context.streamId));
+    const endpoint = args.endpoint ?? '/v1/models';
+    if (endpoint !== '/v1/models' && endpoint !== '/model/info') throw new Error('Use /v1/models or /model/info as the catalog endpoint.');
+    const { endpointUrl, models } = await this._loadServerModelCatalog(server, this._resolveStreamId(context.streamId), endpoint);
     const matchingModels = modelId === null ? models : models.filter(model => this._extractModelId(model) === modelId);
 
     return { success: true, server, endpointUrl, count: matchingModels.length, models: matchingModels };
@@ -1509,13 +1516,13 @@ Supports multiple servers with per-server and per-model configuration.`
     return this.agent.skills.get('TempFileManagerSkill');
   }
 
-  async _loadServerModelCatalog(server, streamId)
+  async _loadServerModelCatalog(server, streamId, endpoint = '/v1/models')
   {
     const serverConfig = this._getServerConfig(server, streamId);
 
     if (!String(serverConfig.url ?? '').trim())
     {
-      throw new Error(`Missing url for server "${server}" while loading /models.`);
+      throw new Error(`Missing url for server "${server}" while loading ${endpoint}.`);
     }
 
     const openAIClient = new OpenAIClient({
@@ -1523,9 +1530,29 @@ Supports multiple servers with per-server and per-model configuration.`
       url: serverConfig.url,
     });
 
-    const { endpointUrl, payload } = await openAIClient.getModels();
-    const models = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
+    const { endpointUrl, payload } = await (endpoint === '/model/info' ? openAIClient.getModelInfo() : openAIClient.getModels());
+    const entries = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
+    const models = endpoint === '/model/info' ? entries.map(entry => this._projectLiteLLMModelInfo(entry)) : entries;
     return { endpointUrl, models };
+  }
+
+  _projectLiteLLMModelInfo(entry)
+  {
+    const fields = [
+      'mode', 'litellm_provider', 'max_tokens', 'max_input_tokens', 'max_output_tokens',
+      'input_cost_per_token', 'output_cost_per_token', 'cache_creation_input_token_cost', 'cache_read_input_token_cost',
+      'input_cost_per_character', 'output_cost_per_character', 'input_cost_per_second', 'output_cost_per_second',
+      'input_cost_per_image', 'output_cost_per_image', 'supports_function_calling', 'supports_parallel_function_calling',
+      'supports_vision', 'supports_audio_input', 'supports_audio_output', 'supports_prompt_caching',
+      'supports_response_schema', 'supports_system_messages', 'supports_reasoning',
+    ];
+    const modelInfo = {};
+    for (const field of fields)
+    {
+      const value = entry?.model_info?.[field];
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') modelInfo[field] = value;
+    }
+    return { id: entry?.model_name, model_info: modelInfo };
   }
 
   async registerServerModels(server, config = {}, streamId = Agent.GLOBAL_STREAM_ID)
