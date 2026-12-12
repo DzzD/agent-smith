@@ -7,7 +7,7 @@ export class CalendarSkill extends AgentSkill
   {
     super();
     this.calendarInput = calendarInput;
-    this.description = 'Create, list, edit and cancel persistent scheduled agent wake-ups.';
+    this.description = 'Manage persistent scheduled wake-ups and abort active calendar executions.';
 
     const schedule = {
       type: 'object',
@@ -43,7 +43,7 @@ export class CalendarSkill extends AgentSkill
       {
         type: 'function',
         name: 'calendar_list',
-        description: 'List this agent’s programmed wake-ups and their next occurrences.',
+        description: 'List schedules with their id, running flag, active executionId and actual startedAt (UTC ISO 8601 when started).',
         parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
       },
       {
@@ -57,6 +57,15 @@ export class CalendarSkill extends AgentSkill
         name: 'calendar_cancel',
         description: 'Delete a programmed wake-up that is not running.',
         parameters: { type: 'object', properties: { id }, required: ['id'], additionalProperties: false },
+      },
+      {
+        type: 'function',
+        name: 'calendar_abort',
+        description: 'Stop another calendar execution after in-flight work settles and wait for cleanup. Keep future occurrences scheduled.',
+        parameters: {
+          type: 'object', properties: { executionId: { type: 'string', description: 'Active executionId from calendar_list.' } },
+          required: ['executionId'], additionalProperties: false,
+        },
       },
       {
         type: 'function',
@@ -85,7 +94,8 @@ export class CalendarSkill extends AgentSkill
     - Write the result in the user's language. Identify the scheduled task and state whether it succeeded, failed, or was only partly completed.
     - Include the concrete result or reason, e.g. "The scheduled Nightly Backup task failed because the destination disk was full."
     - Use calendar_list to find IDs. In calendar_update omit fields to keep them, or set replyTo to null to clear it.
-    - A running occurrence cannot be edited or cancelled. Wait until it finishes to modify or cancel the remaining series.
+    - Use calendar_abort with the active executionId to stop an occurrence without deleting the schedule. An execution cannot abort itself.
+    - Use calendar_cancel with the programming id to delete the schedule once it is no longer running.
     - Replacing schedule resets the recurrence count from the new start. Confirm the resulting schedule in natural language, not raw RRULE.
     `;
   }
@@ -136,7 +146,8 @@ export class CalendarSkill extends AgentSkill
 
   async calendar_list()
   {
-    return { schedules: await this.calendarInput.scheduleModel.list(this.calendarInput.agentUuid) };
+    const schedules = await this.calendarInput.scheduleModel.list(this.calendarInput.agentUuid);
+    return { schedules: schedules.map(entry => ({ ...entry, ...this.calendarInput.getExecutionInfo(entry) })) };
   }
 
   async calendar_update(args)
@@ -160,6 +171,12 @@ export class CalendarSkill extends AgentSkill
     if (!entry || entry.running) throw new Error('This calendar schedule does not exist or is running.');
     await entry.delete();
     return { id, cancelled: true };
+  }
+
+  async calendar_abort({ executionId }, context)
+  {
+    await this.calendarInput.abortExecution(executionId, context);
+    return { executionId, aborted: true };
   }
 
   async calendar_record_result({ message }, context)

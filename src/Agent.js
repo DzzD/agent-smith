@@ -774,16 +774,22 @@ ${triggerState}</runtime_protocol>
 
         this.pendingStreams.delete(streamKey);
 
+        const signal = agentInput.getTaskSignal?.(streamId);
         let taskFailed = false;
         try
         {
+          signal?.throwIfAborted();
           await agentInput.startTask(streamId);
-          await this.runTask({ agentInput, streamId });
+          signal?.throwIfAborted();
+          await this.runTask({ agentInput, streamId, signal });
         }
         catch (error)
         {
-          taskFailed = true;
-          console.error(`[Agent] Task error [${streamId}]:`, error);
+          if (!signal?.aborted || error !== signal.reason)
+          {
+            taskFailed = true;
+            console.error(`[Agent] Task error [${streamId}]:`, error);
+          }
         }
         finally
         {
@@ -795,6 +801,7 @@ ${triggerState}</runtime_protocol>
           {
             console.error(`[Agent] endTask error [${streamId}]:`, error);
           }
+          if (signal?.aborted) this.pendingStreams.delete(streamKey);
         }
       }
     }
@@ -804,7 +811,7 @@ ${triggerState}</runtime_protocol>
     }
   }
 
-  async runTask({ agentInput, streamId })
+  async runTask({ agentInput, streamId, signal })
   {
     const streamKey = this.getStreamKey(agentInput, streamId);
     let previousContextSignature = null;
@@ -822,6 +829,7 @@ ${triggerState}</runtime_protocol>
 
     for (let iteration = 0; iteration < maxIterations; iteration++)
     {
+      signal?.throwIfAborted();
       const iterationNumber = iteration + 1;
       const contextStartedAt = performance.now();
 
@@ -840,6 +848,7 @@ ${triggerState}</runtime_protocol>
       try
       {
         context = await this.getContext(streamId, null, agentInput);
+        signal?.throwIfAborted();
         const tools = this.buildModelTools(undefined, streamId);
         const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ instructions, input, tools, ...modelOptions });
         options = buildOptions(context);
@@ -849,6 +858,7 @@ ${triggerState}</runtime_protocol>
         {
           const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
           await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
+          signal?.throwIfAborted();
           context = await this.getContext(streamId, null, agentInput);
           options = buildOptions(context);
           contextSize = this.openAIClient.getContextTokenSize(options);
@@ -859,6 +869,7 @@ ${triggerState}</runtime_protocol>
         delete stats.contextBudget;
         if (!stats.lastSuccessfulCall) this.lastModelCallStats.delete(streamKey);
       }
+      signal?.throwIfAborted();
       const contextMs = Math.round(performance.now() - contextStartedAt);
       if (inputBudget <= 0 || contextSize > inputBudget)
       {
@@ -900,6 +911,7 @@ ${triggerState}</runtime_protocol>
       console.log(`${logLabel} start | context=${contextMs}ms | sincePreviousCall=${gap} | estimatedInput=${contextSize} tokens`);
       try
       {
+        signal?.throwIfAborted();
         response = await this.openAIClient.generate(options);
         previousModelCallEndedAt = performance.now();
         const durationMs = Math.round(previousModelCallEndedAt - callStartedAt);
@@ -955,7 +967,7 @@ ${triggerState}</runtime_protocol>
       catch (error)
       {
         previousModelCallEndedAt = performance.now();
-        console.warn(`${logLabel} failed | duration=${Math.round(previousModelCallEndedAt - callStartedAt)}ms`);
+        if (!signal?.aborted) console.warn(`${logLabel} failed | duration=${Math.round(previousModelCallEndedAt - callStartedAt)}ms`);
         modelError = error;
       }
       const thinkingStatus = modelError ? 'failed' : 'success';
@@ -969,6 +981,7 @@ ${triggerState}</runtime_protocol>
         console.error(`[Agent] endSubTask error [${streamId}] [${thinkingTaskUid}] [${thinkingStatus}]:`, endSubTaskError);
       }
 
+      signal?.throwIfAborted();
       if (modelError)
       {
         await this.onModelCallError(agentInput, streamId, modelError);
@@ -1016,7 +1029,8 @@ ${triggerState}</runtime_protocol>
         continue;
       }
 
-      const results = await this.executeToolCalls(agentInput, streamId, toolCalls, taskState);
+      const results = await this.executeToolCalls(agentInput, streamId, toolCalls, taskState, signal);
+      signal?.throwIfAborted();
       // console.dir(results);
 
       if (taskState.stop)
@@ -1059,8 +1073,9 @@ ${triggerState}</runtime_protocol>
     await this.onMaxIterationsReached(agentInput, streamId);
   }
 
-  async executeToolCalls(agentInput, streamId, toolCalls, taskState)
+  async executeToolCalls(agentInput, streamId, toolCalls, taskState, signal)
   {
+    signal?.throwIfAborted();
     const results = [];
     const preparedCalls = toolCalls.map((toolCall) =>
     {
@@ -1130,6 +1145,7 @@ ${triggerState}</runtime_protocol>
 
         try
         {
+          signal?.throwIfAborted();
           args = this.parseToolArguments(toolCall.arguments);
 
           if (!skill)
@@ -1139,7 +1155,7 @@ ${triggerState}</runtime_protocol>
 
           const context = {
             agentInput, streamId, callId: toolCall.call_id, taskUid: toolTaskUid, calledToolName: toolCall.name,
-            loadedSkillNames: taskState.loadedSkillNames,
+            loadedSkillNames: taskState.loadedSkillNames, ...(signal ? { signal } : {}),
           };
           result = await skill.execute(toolName, args, context);
 
@@ -1153,17 +1169,21 @@ ${triggerState}</runtime_protocol>
         }
         catch (error)
         {
-          console.error(`[Agent] Skill error in ${toolCall.name}:`, error);
-          console.error(`[Agent] Tool parameters raw [${toolCall.name}]:`, toolCall.arguments);
-          console.error(`[Agent] Tool parameters parsedForEvent [${toolCall.name}]:`, argsForEvent);
-          console.error(`[Agent] Tool parameters parsed [${toolCall.name}]:`, args);
+          const aborted = signal?.aborted && error === signal.reason;
+          if (!aborted)
+          {
+            console.error(`[Agent] Skill error in ${toolCall.name}:`, error);
+            console.error(`[Agent] Tool parameters raw [${toolCall.name}]:`, toolCall.arguments);
+            console.error(`[Agent] Tool parameters parsedForEvent [${toolCall.name}]:`, argsForEvent);
+            console.error(`[Agent] Tool parameters parsed [${toolCall.name}]:`, args);
+          }
 
           const message = error instanceof Error ? error.message : String(error);
 
           result = {
             ok: false,
             error: {
-              type: 'tool_execution_error',
+              type: aborted ? 'tool_aborted' : 'tool_execution_error',
               message: message.length > 2000 ? `${message.slice(0, 2000)}...` : message,
             },
           };

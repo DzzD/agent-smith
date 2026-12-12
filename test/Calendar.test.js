@@ -64,6 +64,7 @@ test('calendar consumes missed and interrupted occurrences and retains a running
   const events = [];
   const wakes = [];
   const completions = new Map();
+  const signals = new Map();
   class ScheduleModel
   {
     static async list() { return [...entries.values()]; }
@@ -76,8 +77,9 @@ test('calendar consumes missed and interrupted occurrences and retains a running
   const agent = new Agent({ agentUid: 'test' });
   agent.registerInput(input);
   agent.eventManager = { agentUuid: 'agent-test', push: async event => events.push(event) };
-  agent.runTask = async ({ streamId }) =>
+  agent.runTask = async ({ streamId, signal }) =>
   {
+    signals.set(streamId, signal);
     await new Promise(resolve =>
     {
       completions.set(streamId, resolve);
@@ -90,17 +92,33 @@ test('calendar consumes missed and interrupted occurrences and retains a running
   assert.equal(entries.get('weekly').remaining, 3);
   assert.equal(entries.get('weekly').nextAt.toISOString(), '2026-10-27T14:00:00.000Z');
 
-  now = new Date('2026-10-27T14:00Z');
+  now = new Date('2026-10-27T14:00:03Z');
   for (let attempt = 0; attempt < 50 && wakes.length < 2; attempt++) await delay(5);
   assert.deepEqual(wakes.sort(), ['one-shot', 'weekly']);
   assert.equal(entries.get('one-shot').running, true);
   assert.equal(events.find(event => event.streamId === 'one-shot').data, 'Publier le compte rendu.');
   assert.match(input.buildStreamPrompt('one-shot'), /<reply_to source="matrix" streamId="!room:example.test"/);
+  const skill = new CalendarSkill({ calendarInput: input });
+  const { schedules } = await skill.calendar_list();
+  const { executionId, startedAt } = schedules.find(entry => entry.id === 'weekly');
+  assert.equal(executionId, 'weekly:2026-10-27T14:00:00.000Z');
+  assert.equal(startedAt, '2026-10-27T14:00:03.000Z');
+  await assert.rejects(skill.calendar_abort({ executionId }, { agentInput: input, streamId: 'weekly' }), /cannot abort itself/);
+  const abort = skill.calendar_abort({ executionId });
+  assert.equal(signals.get('weekly').aborted, true);
+  assert.equal(signals.get('one-shot').aborted, false);
+  assert.equal(await Promise.race([abort, delay(1, 'waiting')]), 'waiting');
+  assert.equal(entries.get('weekly').running, true);
   completions.get('one-shot')();
   completions.get('weekly')();
+  assert.deepEqual(await abort, { executionId, aborted: true });
   for (let attempt = 0; attempt < 50 && (entries.has('one-shot') || entries.get('weekly').running); attempt++) await delay(5);
   assert.equal(entries.has('one-shot'), false);
   assert.equal(entries.get('weekly').remaining, 2);
+  const [next] = (await skill.calendar_list()).schedules;
+  assert.equal(next.executionId, null);
+  assert.equal(next.startedAt, null);
+  await assert.rejects(skill.calendar_abort({ executionId }), /not active/);
 });
 
 test('calendar edits free-text and clears the reply target without resetting the schedule', async () =>
@@ -128,4 +146,54 @@ test('calendar edits free-text and clears the reply target without resetting the
   assert.deepEqual(updated.schedule, once);
   assert.deepEqual(await skill.calendar_cancel({ id: created.id }), { id: created.id, cancelled: true });
   assert.deepEqual(await skill.calendar_list(), { schedules: [] });
+});
+
+test('calendar abort stops the agent loop after either the model or an already running tool finishes', async (t) =>
+{
+  const agent = new Agent();
+  const input = new CalendarInput();
+  const controller = new AbortController();
+  const modelStarted = Promise.withResolvers();
+  const modelResponse = Promise.withResolvers();
+  const toolsStarted = Promise.withResolvers();
+  const toolsFinished = Promise.withResolvers();
+  t.mock.method(agent, 'getContext', async () => ({
+    systemPrompt: 'system', userPrompt: [{ role: 'user', content: 'request' }], loadedSkillNames: new Set(),
+  }));
+  agent.openAIClient = agent.createOpenAIClient();
+  const generate = t.mock.method(agent.openAIClient, 'generate', async (options) =>
+  {
+    modelStarted.resolve(options);
+    return await modelResponse.promise;
+  });
+  const executeToolCalls = t.mock.method(agent, 'executeToolCalls', async () =>
+  {
+    toolsStarted.resolve();
+    return await toolsFinished.promise;
+  });
+  const reportError = t.mock.method(agent, 'onModelCallError', async () => {});
+  const response = { choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event' } }] } }] };
+
+  const task = agent.runTask({ agentInput: input, streamId: 'weekly', signal: controller.signal });
+  const aborted = assert.rejects(task, error => error === controller.signal.reason);
+  assert.equal((await Promise.race([modelStarted.promise, task])).signal, undefined);
+  controller.abort();
+  assert.equal(await Promise.race([aborted, delay(1, 'waiting')]), 'waiting');
+  modelResponse.resolve(response);
+  await aborted;
+
+  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(executeToolCalls.mock.callCount(), 0);
+  assert.equal(reportError.mock.callCount(), 0);
+
+  const toolController = new AbortController();
+  const runningTools = agent.runTask({ agentInput: input, streamId: 'weekly', signal: toolController.signal });
+  const toolsAborted = assert.rejects(runningTools, error => error === toolController.signal.reason);
+  await Promise.race([toolsStarted.promise, runningTools]);
+  toolController.abort();
+  assert.equal(await Promise.race([toolsAborted, delay(1, 'waiting')]), 'waiting');
+  toolsFinished.resolve([]);
+  await toolsAborted;
+  assert.equal(generate.mock.callCount(), 2);
+  assert.equal(executeToolCalls.mock.callCount(), 1);
 });

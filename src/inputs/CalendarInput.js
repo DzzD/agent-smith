@@ -67,14 +67,19 @@ export class CalendarInput extends AgentInput
       if (!await entry.save()) continue;
       try
       {
+        const scheduledAt = entry.nextAt.toISOString();
+        const executionId = this.#executionId(entry);
         const pendingTriggerEvents = [];
         const event = await this.pushEvent({
           type: 'input_message', streamId: entry.id, senderId: 'calendar', senderName: 'Calendar',
-          messageId: `${entry.id}:${entry.nextAt.toISOString()}`, dataType: 'text', data: entry.instructions,
-          metadata: { scheduledAt: entry.nextAt.toISOString(), replyTo: entry.replyTo },
+          messageId: executionId, dataType: 'text', data: entry.instructions,
+          metadata: { scheduledAt, replyTo: entry.replyTo },
         }, { pendingTriggerEvents });
-        this.#active.set(entry.id, entry);
         if (event) await this._observeTriggerEvent(event);
+        const { promise, resolve } = Promise.withResolvers();
+        this.#active.set(entry.id, {
+          entry, scheduledAt, executionId, startedAt: null, controller: new AbortController(), done: promise, finish: resolve,
+        });
         this.agent.onInput({ agentInput: this, streamId: entry.id });
       }
       catch (error)
@@ -105,30 +110,92 @@ export class CalendarInput extends AgentInput
     await entry.save();
   }
 
-  async endTask(streamId)
+  #executionId(entry)
   {
-    const entry = this.#active.get(streamId);
-    if (!entry) return;
+    return `${entry.id}:${entry.nextAt.toISOString()}`;
+  }
+
+  getExecutionInfo(entry)
+  {
+    const execution = this.#active.get(entry.id);
+    return execution?.executionId === this.#executionId(entry)
+      ? { executionId: execution.executionId, startedAt: execution.startedAt }
+      : { executionId: null, startedAt: null };
+  }
+
+  getTaskSignal(streamId)
+  {
+    return this.#active.get(streamId)?.controller.signal;
+  }
+
+  async startTask(streamId)
+  {
+    const execution = this.#active.get(streamId);
+    if (execution) execution.startedAt = this.now().toISOString();
+  }
+
+  async abortExecution(executionId, { agentInput, streamId, signal } = {})
+  {
+    const execution = [...this.#active.values()].find(active => active.executionId === executionId);
+    if (!execution) throw new Error('This calendar execution is not active.');
+    if (agentInput === this && streamId === execution.entry.id) throw new Error('A calendar execution cannot abort itself.');
+    signal?.throwIfAborted();
+    execution.controller.abort();
+    signal?.throwIfAborted();
+    if (!signal)
+    {
+      const error = await execution.done;
+      if (error) throw error;
+      return;
+    }
+
+    const { promise, resolve } = Promise.withResolvers();
+    const onAbort = () => resolve(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
     try
     {
-      if (!this.#stopped) await this.#advance(entry, this.now());
+      const error = await Promise.race([execution.done, promise]);
+      if (error) throw error;
+    }
+    finally
+    {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async endTask(streamId)
+  {
+    const execution = this.#active.get(streamId);
+    if (!execution) return;
+    let completionError;
+    try
+    {
+      if (!this.#stopped) await this.#advance(execution.entry, this.now());
+    }
+    catch (error)
+    {
+      completionError = error;
+      throw error;
     }
     finally
     {
       this.#active.delete(streamId);
       this.removeStream(streamId);
+      execution.finish(completionError);
     }
   }
 
   buildStreamPrompt(streamId)
   {
-    const entry = this.#active.get(streamId);
-    if (!entry) return super.buildStreamPrompt(streamId);
-    const { replyTo } = entry;
+    const execution = this.#active.get(streamId);
+    if (!execution) return super.buildStreamPrompt(streamId);
+    const { replyTo } = execution.entry;
     const destination = replyTo
       ? `<reply_to source="${AgentUtils.escapeXmlAttribute(replyTo.source)}" streamId="${AgentUtils.escapeXmlAttribute(replyTo.streamId)}" />`
       : '<reply_to />';
-    return `${super.buildStreamPrompt(streamId)}\n<calendar_execution scheduledAt="${entry.nextAt.toISOString()}">${destination}</calendar_execution>`;
+    const executionId = AgentUtils.escapeXmlAttribute(execution.executionId);
+    const occurrence = `<calendar_execution id="${executionId}" scheduledAt="${execution.scheduledAt}">${destination}</calendar_execution>`;
+    return `${super.buildStreamPrompt(streamId)}\n${occurrence}`;
   }
 
   async recordResult(streamId, message)
