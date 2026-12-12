@@ -442,7 +442,7 @@ test('Agent creates memory at startup and estimates its token usage with the mai
   assert.equal(engine.mediumMaxTokens, 500);
   assert.equal(engine.maxRecentEvents, 10);
   assert.notStrictEqual(engine.llm, agent.openAIClient);
-  assert.equal(engine.llm.request.model, 'deepseek-v4-flash-mm');
+  assert.equal(engine.llm.request.model, 'qwen3.6-35b-a3b-scw');
   assert.equal(engine.llm.apiKey, agent.openAIClient.apiKey);
   assert.equal(engine.llm.url, agent.openAIClient.url);
   assert.equal(agent.openAIClient.logPrompt, true);

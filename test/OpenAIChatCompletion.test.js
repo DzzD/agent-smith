@@ -65,7 +65,7 @@ test('Agent uses a separate memory model without logging memory prompts or respo
   const foreground = JSON.parse(fetch.mock.calls[0].arguments[1].body);
   const { messages, model } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
   assert.equal(foreground.model, agent.openAIModel);
-  assert.equal(model, 'deepseek-v4-flash-mm');
+  assert.equal(model, 'qwen3.6-35b-a3b-scw');
   assert.notEqual(model, foreground.model);
   assert.deepEqual(messages, options.messages);
   assert.equal(debug.mock.callCount(), logs.length);
