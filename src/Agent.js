@@ -641,7 +641,7 @@ ${triggerState}</runtime_protocol>
       llm: new OpenAIChatCompletion({
         url: this.openAIUrl ?? undefined,
         apiKey: this.openAIKey,
-        request: this.openAIModel == null ? undefined : { model: this.openAIModel },
+        request: { model: 'deepseek-v4-flash-mm' },
         logPrompt: false,
       }),
       estimateTokens: (content) => this.openAIClient.getContextTokenSize({ input: [{ role: 'user', content }] }),

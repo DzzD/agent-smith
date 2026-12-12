@@ -41,9 +41,9 @@ test('OpenAIChatCompletion can send a prompt without logging it', async (context
   assert.equal(postJson.mock.calls[0].arguments[1].messages[0].content, 'Private test context');
 });
 
-test('Agent dumps the main context but does not log memory requests or responses', async (contextTest) =>
+test('Agent uses a separate memory model without logging memory prompts or responses', async (contextTest) =>
 {
-  const agent = new Agent({ openAIKey: 'test-key', openAIModel: 'memory-test' });
+  const agent = new Agent({ openAIKey: 'test-key' });
   const debug = contextTest.mock.method(console, 'debug', () => {});
   const payload = {
     choices: [{ message: { role: 'assistant', content: '{"fact":null}' }, finish_reason: 'stop' }],
@@ -62,7 +62,11 @@ test('Agent dumps the main context but does not log memory requests or responses
   assert.ok(logs.includes('Conversation context'));
   await agent.createMemoryEngine().llm.generate(options);
 
-  const { messages } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
+  const foreground = JSON.parse(fetch.mock.calls[0].arguments[1].body);
+  const { messages, model } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
+  assert.equal(foreground.model, agent.openAIModel);
+  assert.equal(model, 'deepseek-v4-flash-mm');
+  assert.notEqual(model, foreground.model);
   assert.deepEqual(messages, options.messages);
   assert.equal(debug.mock.callCount(), logs.length);
 });

@@ -442,7 +442,7 @@ test('Agent creates memory at startup and estimates its token usage with the mai
   assert.equal(engine.mediumMaxTokens, 500);
   assert.equal(engine.maxRecentEvents, 10);
   assert.notStrictEqual(engine.llm, agent.openAIClient);
-  assert.equal(engine.llm.request.model, agent.openAIModel);
+  assert.equal(engine.llm.request.model, 'deepseek-v4-flash-mm');
   assert.equal(engine.llm.apiKey, agent.openAIClient.apiKey);
   assert.equal(engine.llm.url, agent.openAIClient.url);
   assert.equal(agent.openAIClient.logPrompt, true);
@@ -499,7 +499,6 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.equal(agent.memoryEngine.maxTokens, 1000);
   assert.equal(otherAgent.memoryEngine.maxTokens, 300);
   assert.equal(otherAgent.memoryEngine.maxRetentionMs, 30000);
-  assert.equal(agent.memoryEngine.llm.request.model, agent.openAIModel);
   assert.notStrictEqual(agent.memoryEngine.llm, agent.openAIClient);
   assert.notStrictEqual(agent.memoryEngine.llm, otherAgent.memoryEngine.llm);
 
