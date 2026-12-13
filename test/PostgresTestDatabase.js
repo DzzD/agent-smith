@@ -61,21 +61,24 @@ export class PostgresTestDatabase
         await client.connect();
         return client;
       },
+      async migrate()
+      {
+        const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+        await promisify(execFile)(process.execPath, ['database/updateDb.js'], {
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            AGENT_PG_HOST: databaseUrl.hostname,
+            AGENT_PG_PORT: databaseUrl.port || '5432',
+            AGENT_PG_USER: decodeURIComponent(databaseUrl.username),
+            AGENT_PG_PASSWORD: decodeURIComponent(databaseUrl.password),
+            AGENT_PG_DB: databaseName,
+          },
+        });
+      },
     };
     await beforeUpdate?.(database);
-
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    await promisify(execFile)(process.execPath, ['database/updateDb.js'], {
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        AGENT_PG_HOST: databaseUrl.hostname,
-        AGENT_PG_PORT: databaseUrl.port || '5432',
-        AGENT_PG_USER: decodeURIComponent(databaseUrl.username),
-        AGENT_PG_PASSWORD: decodeURIComponent(databaseUrl.password),
-        AGENT_PG_DB: databaseName,
-      },
-    });
+    await database.migrate();
 
     return database;
   }

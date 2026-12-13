@@ -16,7 +16,7 @@ class DatabaseMigration
     static #splitSqlStatements(sql)
     {
         const statements = [];
-        let statementStart = 0;
+        let statementStart = null;
         let quote = null;
         let dollarQuote = null;
         let inLineComment = false;
@@ -83,6 +83,8 @@ class DatabaseMigration
                 continue;
             }
 
+            if (statementStart === null && !/\s/.test(character)) statementStart = index;
+
             if (character === '\'' || character === '"')
             {
                 quote = character;
@@ -105,7 +107,7 @@ class DatabaseMigration
             {
                 const statement = sql.slice(statementStart, index + 1).trim();
                 if (statement) statements.push(statement);
-                statementStart = index + 1;
+                statementStart = null;
             }
         }
 
@@ -114,8 +116,7 @@ class DatabaseMigration
             throw new Error('Unterminated SQL quote or comment');
         }
 
-        const finalStatement = sql.slice(statementStart).trim();
-        if (finalStatement) statements.push(finalStatement);
+        if (statementStart !== null) statements.push(sql.slice(statementStart).trim());
 
         return statements;
     }
@@ -236,14 +237,12 @@ class DatabaseMigration
     {
         const migrations = await DatabaseMigration.#getMigrations();
         const client = new pg.Client(DatabaseMigration.#getDatabaseConfig());
-        let lockAcquired = false;
 
         await client.connect();
 
         try
         {
             await client.query('SELECT pg_advisory_lock($1)', [DatabaseMigration.#migrationLockId]);
-            lockAcquired = true;
 
             const currentVersion = await DatabaseMigration.#getCurrentVersion(client);
             const latestVersion = migrations.at(-1)?.version ?? 0;
@@ -259,8 +258,21 @@ class DatabaseMigration
             {
                 console.log(`Applying migration ${migration.fileName}`);
                 const sql = await readFile(path.join(DatabaseMigration.#migrationDirectory, migration.fileName), 'utf8');
+                let statements = DatabaseMigration.#splitSqlStatements(sql);
 
-                for (const statement of DatabaseMigration.#splitSqlStatements(sql))
+                if (/^BEGIN\s*;$/i.test(statements[0]) && /^COMMIT\s*;$/i.test(statements.at(-1)))
+                {
+                    statements = statements.slice(1, -1);
+                }
+
+                if (statements.some((statement) => /^(BEGIN|START|COMMIT|END|ROLLBACK|ABORT|PREPARE)\b/i.test(statement)))
+                {
+                    throw new Error(`Unexpected transaction control in migration ${migration.fileName}`);
+                }
+
+                await client.query('BEGIN');
+
+                for (const statement of statements)
                 {
                     await client.query(statement);
                 }
@@ -272,20 +284,15 @@ class DatabaseMigration
                         [DatabaseMigration.#databaseVersionCode, String(migration.version)]
                     );
                 }
+
+                await client.query('COMMIT');
             }
 
             console.log(`Database is up to date at version ${latestVersion}`);
         }
         finally
         {
-            try
-            {
-                if (lockAcquired) await client.query('SELECT pg_advisory_unlock($1)', [DatabaseMigration.#migrationLockId]);
-            }
-            finally
-            {
-                await client.end();
-            }
+            await client.end();
         }
     }
 }
