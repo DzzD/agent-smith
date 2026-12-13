@@ -67,6 +67,44 @@ test('consolidates only injected memories asynchronously and reserves overlappin
   assert.match(block, /First/);
 });
 
+test('keeps memories on the same topic separate when the LLM finds no duplicate', async (t) =>
+{
+  const memories = [
+    { memoryUid: 'schedule', version: '1', description: 'Orion backups run daily.', content: 'Orion runs a backup every day.' },
+    { memoryUid: 'retention', version: '2', description: 'Orion backups expire after 30 days.', content: 'Orion keeps backups for 30 days.' },
+  ];
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  t.mock.method(AgentMemory, 'searchMemories', async function* () { yield* memories; });
+  t.mock.method(AgentMemory, 'loadConsolidationBatch', async () => memories);
+  const replace = t.mock.method(AgentMemory, 'consolidate');
+  const embeddingClient = { model: 'memory-model', createEmbeddings: t.mock.fn(async () => ({ embeddings: [[1, 0]] })) };
+  let consolidationMessages;
+  const engine = new MemoryEngine({
+    agentUuid: 'distinct-memories-agent', embeddingClient, estimateTokens: (content) => content.length, maxRetentionMs: 60000,
+    maxTokens: 1000, recallMaxTokens: 300,
+    llm: { async generate({ messages })
+    {
+      if (!Array.isArray(JSON.parse(messages[1].content))) return { assistant_text: '{"keywords":["Orion backups"]}' };
+      consolidationMessages = messages;
+      return { assistant_text: '{"merges":[]}' };
+    } },
+  });
+  t.after(async () => { await engine.stop(); });
+  await engine.start();
+  engine.scheduleRecall({ type: 'input_message', channel: 'webchat', stream: 'alpha', content: 'Orion backups' }, []);
+  await setImmediate();
+  const block = engine.getRecallBlock('webchat', 'alpha');
+  await setImmediate();
+
+  assert.match(consolidationMessages[0].content, /only reformulations of the same fact in the same context/i);
+  assert.match(consolidationMessages[0].content, /keep distinct or complementary facts separate/i);
+  assert.match(block, /uuid="schedule"/);
+  assert.match(block, /uuid="retention"/);
+  assert.equal(engine.getRecallBlock('webchat', 'alpha'), block);
+  assert.equal(embeddingClient.createEmbeddings.mock.callCount(), 1);
+  assert.equal(replace.mock.callCount(), 0);
+});
+
 test('recall discards superseded work, reuses active keywords, and rotates only the current stream references', async (t) =>
 {
   const older = Promise.withResolvers();
