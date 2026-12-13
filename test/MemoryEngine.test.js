@@ -9,6 +9,64 @@ import { AgentMemory } from '../src/app/db/models/AgentMemory.js';
 import { MemoryEngine } from '../src/MemoryEngine.js';
 import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 
+test('consolidates only injected memories asynchronously and reserves overlapping batches across streams', async (t) =>
+{
+  const analysis = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = { memoryUid: 'first', description: 'First', version: '1' };
+  const second = { memoryUid: 'second', description: 'Second', version: '2' };
+  const excluded = { memoryUid: 'excluded', description: 'Unused '.repeat(30), version: '3' };
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  const search = t.mock.method(AgentMemory, 'searchMemories', async function* () { yield* [first, second, excluded]; });
+  const load = t.mock.method(AgentMemory, 'loadConsolidationBatch', async (agentUuid, references) =>
+    references.map(reference => ({ ...reference, content: `Full ${reference.description}` })));
+  const replace = t.mock.method(AgentMemory, 'consolidate', async () => [{
+    memoryUids: ['first', 'second'], reference: { memoryUid: 'combined', description: 'Combined', version: '4' },
+  }]);
+  const inputs = [];
+  const engine = new MemoryEngine({
+    agentUuid: 'consolidation-agent', estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 160,
+    embeddingClient: { model: 'memory-model', createEmbeddings: async ({ input }) =>
+    {
+      inputs.push(input);
+      return { embeddings: [[1, 0]] };
+    } },
+    llm: { async generate({ messages })
+    {
+      const payload = JSON.parse(messages[1].content);
+      if (!Array.isArray(payload)) return { assistant_text: '{"keywords":["notes"]}' };
+      analysis.resolve(payload);
+      await release.promise;
+      return { assistant_text: JSON.stringify({ merges: [{ memoryUids: ['first', 'second'], title: 'Title', description: 'Combined',
+        content: 'Full First and Full Second' }] }) };
+    } },
+  });
+  t.after(async () => { release.resolve(); await engine.stop(); });
+  await engine.start();
+  for (const stream of ['alpha', 'beta']) engine.scheduleRecall({ type: 'input_message', channel: 'webchat', stream, content: 'notes' }, []);
+  await setImmediate();
+  assert.equal(load.mock.callCount(), 0);
+  const block = engine.getRecallBlock('webchat', 'alpha');
+  assert.match(block, /First/);
+  assert.match(block, /Second/);
+  assert.doesNotMatch(block, /excluded/);
+  const payload = await analysis.promise;
+  assert.deepEqual(payload.map(({ memoryUid }) => memoryUid), ['second', 'first']);
+  assert.match(payload[0].content, /Full Second/);
+  assert.equal(engine.getRecallBlock('webchat', 'beta'), block);
+  assert.equal(engine.getRecallBlock('webchat', 'alpha'), block);
+  assert.equal(load.mock.callCount(), 1);
+  assert.equal(replace.mock.callCount(), 0);
+  release.resolve();
+  await setImmediate();
+  assert.equal(search.mock.callCount(), 1);
+  assert.deepEqual(inputs, [['notes'], ['Combined']]);
+  assert.equal(replace.mock.callCount(), 1);
+  assert.match(engine.getRecallBlock('webchat', 'alpha'), /Combined/);
+  assert.match(engine.getRecallBlock('webchat', 'beta'), /Combined/);
+  assert.match(block, /First/);
+});
+
 test('recall discards superseded work, reuses active keywords, and rotates only the current stream references', async (t) =>
 {
   const older = Promise.withResolvers();
@@ -60,7 +118,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   await setImmediate();
   assert.deepEqual(recallInputs[1], { recentMessages: [{ author: 'Alice', content: 'Previous' }, { content: 'Atlas' }], activeKeywords: [] });
   assert.deepEqual(searches.map(({ query }) => query), ['Atlas']);
-  assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
+  assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
     embeddingModel: 'model', minimumScore: 0.45, limit: 5 });
   assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas">Atlas &amp; &lt;science&gt;/);
   assert.equal(await memoryContext(webchat), undefined);

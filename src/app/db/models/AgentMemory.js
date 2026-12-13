@@ -19,6 +19,15 @@ export class AgentMemory extends CoreAgentMemory
 	static #unknownAgentRevision = 0;
 	static #agentRevisions = new Map();
 
+	constructor(connectionUid = null)
+	{
+		super(connectionUid);
+		this._fields.consolidated_from ??= {
+			columnName: 'consolidated_from', attributeName: '_consolidatedFrom', isPrimaryKey: false,
+			dataType: 'ARRAY', isNullable: false, defaultValue: "'{}'::uuid[]", foreignKey: null,
+		};
+	}
+
 	static getSearchRevision(agentUuid)
 	{
 		return Math.max(this.#unknownAgentRevision, this.#agentRevisions.get(agentUuid) ?? 0);
@@ -59,7 +68,7 @@ export class AgentMemory extends CoreAgentMemory
 	}
 
 	static async *searchMemories({ agentUuid, query, embedding, embeddingModel, minimumScore, limit,
-		mode = query === undefined ? 'semantic' : 'lexical', lightweight = false })
+		mode = query === undefined ? 'semantic' : 'lexical', lightweight = false, includeVersion = false })
 	{
 		const memories = new DbQueryAgentMemories('default', { mode, lightweight });
 		try
@@ -73,7 +82,9 @@ export class AgentMemory extends CoreAgentMemory
 				const score = Number(memories.getFieldValue('score'));
 				if (lightweight)
 				{
-					yield { memoryUid: memories.getFieldValue('memory_uuid'), description: memories.getFieldValue('description'), score };
+					const reference = { memoryUid: memories.getFieldValue('memory_uuid'), description: memories.getFieldValue('description'), score };
+					if (includeVersion) reference.version = memories.getFieldValue('memory_version');
+					yield reference;
 					continue;
 				}
 				yield { ...await memories.memory.#withFiles(), score };
@@ -85,12 +96,117 @@ export class AgentMemory extends CoreAgentMemory
 		}
 	}
 
+	static async #readConsolidationBatch(agentUuid, references, connectionUid, lock = false)
+	{
+		const memories = new DbQueryAgentMemories(connectionUid, { mode: 'consolidation', lock });
+		const memoryUids = references.map(({ memoryUid }) => memoryUid);
+		const versions = references[0].version === undefined ? null : references.map(({ version }) => version);
+		const batch = [];
+		try
+		{
+			await memories.search(null, [agentUuid, memoryUids, versions]);
+			let row;
+			while ((row = await memories.next()))
+			{
+				const { memory_uuid: memoryUid, memory_version: version, stream_uuid: streamUuid, consolidated_from: consolidatedFrom } = row;
+				const { title, description, content } = row;
+				batch.push({ memoryUid, version, streamUuid, title, description, content, consolidatedFrom });
+			}
+			return batch.length === references.length ? batch : null;
+		}
+		finally
+		{
+			if (!lock) memories.close();
+		}
+	}
+
+	static async loadConsolidationBatch(agentUuid, references)
+	{
+		const connectionUid = `memory-${process.pid}-${++this.#transactionSequence}`;
+		return await this.#readConsolidationBatch(agentUuid, references, connectionUid);
+	}
+
+	static async consolidate(agentUuid, references, merges)
+	{
+		const connectionUid = `memory-${process.pid}-${++this.#transactionSequence}`;
+		const connector = DbManager.getConnector('agent_smith', connectionUid);
+		await connector.beginTransaction();
+		try
+		{
+			const batch = await this.#readConsolidationBatch(agentUuid, references, connectionUid, true);
+			if (!batch)
+			{
+				await connector.rollback();
+				return null;
+			}
+			const originals = new Map(batch.map(memory => [memory.memoryUid, memory]));
+			const available = new Set(originals.keys());
+			const replacements = [];
+			for (const { memoryUids, title, description, content, descriptionEmbedding, embeddingModel } of merges)
+			{
+				if (memoryUids.length < 2 || memoryUids.some(memoryUid => !available.delete(memoryUid)))
+				{
+					throw new Error('Consolidation must replace distinct memories from the selected batch.');
+				}
+				const memory = new AgentMemory(connectionUid);
+				const sources = memoryUids.map(memoryUid => originals.get(memoryUid));
+				const origin = sources[0].streamUuid;
+				const streamUuid = sources.every(source => source.streamUuid === origin) ? origin : null;
+				memory._consolidatedFrom = [...new Set(sources.flatMap(({ memoryUid, consolidatedFrom }) => [memoryUid, ...consolidatedFrom]))];
+				Object.assign(memory, { agentUuid, streamUuid, title, description, content, embeddingModel,
+					descriptionEmbedding: JSON.stringify(descriptionEmbedding) });
+				await memory.#replaceConsolidated(memoryUids);
+				replacements.push({ memoryUids, reference: { memoryUid: memory.uuid, description } });
+			}
+			const stored = await this.#readConsolidationBatch(agentUuid, replacements.map(({ reference }) => reference), connectionUid, true);
+			const versions = new Map(stored.map(({ memoryUid, version }) => [memoryUid, version]));
+			for (const { reference } of replacements) reference.version = versions.get(reference.memoryUid);
+			await connector.commit();
+			this.#invalidateSearch(agentUuid);
+			return replacements;
+		}
+		catch (error)
+		{
+			await connector.rollback();
+			throw error;
+		}
+		finally
+		{
+			connector.close();
+		}
+	}
+
+	async #replaceConsolidated(memoryUids)
+	{
+		if (!await super.save(true) || !this.uuid) throw new Error('Could not save consolidated memory.');
+		const files = new AgentMemoryFile(this._connectionUid);
+		await files.search('memory_uuid = ANY($1::uuid[]) ORDER BY uuid FOR UPDATE', [memoryUids]);
+		const attachments = [];
+		while (await files.next())
+		{
+			const attachment = new AgentMemoryFile(this._connectionUid);
+			attachment.fromRow({ uuid: files.uuid, memory_uuid: files.memoryUuid });
+			attachments.push(attachment);
+		}
+		for (const attachment of attachments)
+		{
+			attachment.memoryUuid = this.uuid;
+			if (!await attachment.save()) throw new Error('Could not preserve consolidated memory attachment.');
+		}
+		for (const memoryUid of memoryUids)
+		{
+			const obsoleteMemory = new AgentMemory(this._connectionUid);
+			obsoleteMemory.uuid = memoryUid;
+			if (!await super.delete.call(obsoleteMemory)) throw new Error('Could not delete consolidated memory source.');
+		}
+	}
+
 	static async getForAgent(agentUuid, memoryUid)
 	{
 		const memory = new AgentMemory();
 		try
 		{
-			await memory.search('"agent_uuid" = $1 AND "uuid" = $2', [agentUuid, memoryUid], { limit: 1 });
+			await memory.search('"agent_uuid" = $1 AND ("uuid" = $2 OR "consolidated_from" @> ARRAY[$2::uuid])', [agentUuid, memoryUid], { limit: 1 });
 			return await memory.next() ? await memory.#withFiles() : null;
 		}
 		finally
@@ -134,7 +250,7 @@ export class AgentMemory extends CoreAgentMemory
 			if (replaceMemoryUids.length > 0)
 			{
 				replacementsSearched = true;
-				await replacements.search('"uuid" = ANY($1::uuid[])', [replaceMemoryUids]);
+				await replacements.search('"uuid" = ANY($1::uuid[])', [replaceMemoryUids], { order: '"uuid" FOR UPDATE' });
 
 				const foundMemoryUids = new Set();
 

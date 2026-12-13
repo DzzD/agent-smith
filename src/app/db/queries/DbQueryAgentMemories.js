@@ -3,9 +3,18 @@ import { AgentMemory } from '../models/AgentMemory.js';
 
 export class DbQueryAgentMemories extends DbQueryObject
 {
-  constructor(connectionUid = 'default', { mode, lightweight })
+  constructor(connectionUid = 'default', { mode, lightweight, lock = false })
   {
     super('agent_smith', connectionUid);
+
+    if (mode === 'consolidation')
+    {
+      this._query = `SELECT uuid AS memory_uuid, xmin::text AS memory_version, stream_uuid, title, description, content, consolidated_from
+        FROM memory WHERE agent_uuid = $1 AND uuid = ANY($2::uuid[])
+          AND ($3::text[] IS NULL OR xmin::text = ($3::text[])[array_position($2::uuid[], uuid)])
+        ORDER BY uuid ${lock ? 'FOR UPDATE' : ''}`;
+      return;
+    }
 
     const searchableText = `setweight(to_tsvector('simple', title), 'A')
       || setweight(to_tsvector('simple', description), 'B')
@@ -41,7 +50,7 @@ export class DbQueryAgentMemories extends DbQueryObject
     `;
     const ranked = mode === 'hybrid' ? hybrid : mode === 'lexical' ? lexical : semantic;
     this._query = `
-      SELECT memory.uuid AS memory_uuid, memory.description, ranked.score
+      SELECT memory.uuid AS memory_uuid, memory.description, memory.xmin::text AS memory_version, ranked.score
         ${lightweight ? '' : ", to_jsonb(memory) - 'description_embedding' AS memory"}
       FROM (${ranked}) AS ranked JOIN memory USING (uuid)
     `;

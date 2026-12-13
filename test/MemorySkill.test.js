@@ -11,6 +11,91 @@ import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 import { TempFileManagerSkill } from '../src/skills/core/TempFileManagerSkill.js';
 import { PostgresTestDatabase } from './PostgresTestDatabase.js';
 
+test('consolidation rejects stale originals and preserves attachments atomically', { timeout: 15000 }, async (t) =>
+{
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
+
+  const previousDatabase = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, connectionString: database.connectionString });
+  const client = await database.connect();
+  try
+  {
+    const agent = new AgentAgent();
+    agent.uid = 'consolidation-agent';
+    await agent.save(true);
+    const agentUuid = agent.uuid;
+    const store = async (title, files = []) => await AgentMemory.store({
+      agentUuid, title, content: title, description: title, descriptionEmbedding: [1, 0], embeddingModel: 'test', files,
+    });
+    const first = await store('Atlas first', [{ name: 'reference.txt', data: Buffer.from('attachment') }]);
+    const second = await store('Atlas second');
+    const unrelated = await store('Unrelated');
+    const references = [];
+    for await (const item of AgentMemory.searchMemories({ agentUuid, query: 'Atlas', lightweight: true, includeVersion: true }))
+    {
+      references.push(item);
+    }
+    assert.equal(references.length, 2);
+    assert.ok(references.every(({ version }) => version));
+    const { memoryUid: firstUid } = first;
+    const { memoryUid: secondUid } = second;
+    const merge = { memoryUids: [firstUid, secondUid], title: 'Atlas', description: 'Atlas combined', content: 'Both details',
+      descriptionEmbedding: [0, 1], embeddingModel: 'test' };
+    assert.equal((await AgentMemory.loadConsolidationBatch(agentUuid, references)).length, 2);
+    await client.query('UPDATE memory SET content = $1 WHERE uuid = $2', ['New details', secondUid]);
+    assert.equal(await AgentMemory.consolidate(agentUuid, references, [merge]), null);
+    assert.ok(await AgentMemory.getForAgent(agentUuid, firstUid));
+    assert.equal((await AgentMemory.getForAgent(agentUuid, secondUid)).content, 'New details');
+
+    const refreshed = [];
+    for await (const item of AgentMemory.searchMemories({ agentUuid, query: 'Atlas', lightweight: true, includeVersion: true })) refreshed.push(item);
+    await assert.rejects(AgentMemory.consolidate(agentUuid, refreshed, [merge, merge]), /distinct memories/);
+    assert.deepEqual((await AgentMemory.getForAgent(agentUuid, firstUid)).files, first.files);
+    assert.equal((await AgentMemory.getForAgent(agentUuid, secondUid)).content, 'New details');
+    assert.equal((await client.query('SELECT count(*)::int AS count FROM memory WHERE agent_uuid = $1', [agentUuid])).rows[0].count, 3);
+
+    const afterRace = await Promise.all([AgentMemory.consolidate(agentUuid, refreshed, [merge]), AgentMemory.consolidate(agentUuid, refreshed, [merge])]);
+    assert.equal(afterRace.filter(Boolean).length, 1);
+    const [{ reference }] = afterRace.find(Boolean);
+    assert.ok(reference.version);
+    assert.equal((await client.query('SELECT uuid FROM memory WHERE uuid = ANY($1::uuid[])', [[firstUid, secondUid]])).rowCount, 0);
+    assert.equal((await AgentMemory.getForAgent(agentUuid, unrelated.memoryUid)).content, 'Unrelated');
+    const merged = await AgentMemory.getForAgent(agentUuid, reference.memoryUid);
+    assert.equal(merged.content, 'Both details');
+    assert.deepEqual(merged.files, first.files);
+    assert.deepEqual(await AgentMemory.getForAgent(agentUuid, firstUid), merged);
+    assert.deepEqual(await AgentMemory.getForAgent(agentUuid, secondUid), merged);
+    assert.equal(await AgentMemory.deleteForAgent(agentUuid, firstUid), null);
+    const { rows: [row] } = await client.query('SELECT description_embedding::text FROM memory WHERE uuid = $1', [reference.memoryUid]);
+    assert.equal(row.description_embedding, '[0,1]');
+
+    const foreignAgent = new AgentAgent();
+    foreignAgent.uid = 'foreign-consolidation-agent';
+    await foreignAgent.save(true);
+    assert.equal(await AgentMemory.getForAgent(foreignAgent.uuid, firstUid), null);
+
+    const third = await store('Atlas third');
+    const nextBatch = [];
+    for await (const item of AgentMemory.searchMemories({ agentUuid, query: 'Atlas', lightweight: true, includeVersion: true })) nextBatch.push(item);
+    const [final] = await AgentMemory.consolidate(agentUuid, nextBatch, [{
+      ...merge, memoryUids: [reference.memoryUid, third.memoryUid], content: 'All details',
+    }]);
+    const finalMemory = await AgentMemory.getForAgent(agentUuid, final.reference.memoryUid);
+    assert.equal(finalMemory.content, 'All details');
+    assert.deepEqual(await AgentMemory.getForAgent(agentUuid, firstUid), finalMemory);
+    assert.deepEqual(await AgentMemory.getForAgent(agentUuid, reference.memoryUid), finalMemory);
+  }
+  finally
+  {
+    await client.end();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previousDatabase === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previousDatabase;
+  }
+});
+
 test('migrates existing memory and reindexes its description without replacing its file', { timeout: 15000 }, async (t) =>
 {
   let legacy;
