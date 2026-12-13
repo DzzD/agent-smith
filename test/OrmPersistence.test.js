@@ -10,7 +10,92 @@ import { AgentStream } from '../src/app/db/models/AgentStream.js';
 import { AgentAccount } from '../src/app/db/models/AgentAccount.js';
 import { AgentStreamBrowserExtensionUser } from '../src/app/db/models/AgentStreamBrowserExtensionUser.js';
 import { AgentCalendarSchedule } from '../src/app/db/models/AgentCalendarSchedule.js';
+import { TempFileManagerSkill } from '../src/skills/core/TempFileManagerSkill.js';
 import { PostgresTestDatabase } from './PostgresTestDatabase.js';
+
+test('file scopes isolate ordinary access and allow explicit private copies between streams', async (t) =>
+{
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
+
+  const previousDatabase = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, connectionString: database.connectionString });
+  const agent = new Agent({ agentUid: 'file-scope-test' });
+  const manager = new TempFileManagerSkill();
+  agent.registerSkill(manager);
+  try
+  {
+    const record = new AgentAgent();
+    record.uid = agent.agentUid;
+    await record.save(true);
+    agent.eventManager = agent.createEventManager();
+    await agent.eventManager.load();
+    const sender = { agentInput: { source: 'webchat' }, streamId: 'room' };
+    const receiver = { agentInput: { source: 'matrix' }, streamId: 'room' };
+    const senderStream = await agent.eventManager.resolveStream('webchat', 'room');
+    await agent.eventManager.resolveStream('matrix', 'room');
+    const tempFileName = 'reports/report.txt';
+    const reference = { tempFileName };
+    await manager.temp_file_create({ ...reference, content: 'original' }, sender);
+    const original = (await manager.getFiles('room', sender)).get(tempFileName);
+    const listed = async (context) => JSON.parse(await manager.temp_file_list({ name: tempFileName }, context)).files;
+    assert.equal((await listed(sender))[0].scope, 'stream');
+    assert.deepEqual(await listed(receiver), []);
+    await assert.rejects(manager.temp_file_read(reference, receiver), /File not found/);
+
+    const contextSkill = agent.skills.get('AgentContextSkill');
+    const importArgs = { inputTempFileName: tempFileName, outputTempFileName: 'imports/report.txt', channel: 'webchat', streamId: 'room' };
+    const imported = await contextSkill.agent_context_get_stream_file(importArgs, receiver);
+    assert.equal(imported.tempFileName, importArgs.outputTempFileName);
+    assert.equal(await manager.temp_file_read(imported, receiver), 'original');
+    await assert.rejects(manager.temp_file_read(imported, sender), /File not found/);
+    await assert.rejects(contextSkill.agent_context_get_stream_file(importArgs, receiver), /File path conflict/);
+    const destination = { inputTempFileName: tempFileName, channel: 'matrix', streamId: 'room' };
+    await contextSkill.agent_context_set_stream_file(destination, sender);
+    assert.equal(await manager.temp_file_read(reference, receiver), 'original');
+    assert.equal((await listed(receiver))[0].scope, 'stream');
+    await assert.rejects(contextSkill.agent_context_set_stream_file(destination, sender), /File path conflict/);
+    await assert.rejects(manager.temp_file_set_scope({ ...reference, scope: 'global' }, sender), /File path conflict/);
+    await manager.temp_file_remove(reference, receiver);
+
+    await manager.temp_file_set_scope({ ...reference, scope: 'global' }, sender);
+    assert.equal(await manager.temp_file_read(reference, receiver), 'original');
+    assert.equal((await listed(receiver))[0].scope, 'global');
+    await assert.rejects(manager.temp_file_remove(reference, receiver), /File not found/);
+    await assert.rejects(manager.temp_file_create(reference, receiver), /File path conflict/);
+    await manager.temp_file_create({ tempFileName: 'other.txt' }, receiver);
+    await assert.rejects(manager.temp_file_move({ tempFileName: 'other.txt', outputTempFileName: tempFileName }, receiver), /File path conflict/);
+
+    const outputTempFileName = 'reports/moved.txt';
+    await manager.temp_file_move({ ...reference, outputTempFileName }, sender);
+    await manager.temp_file_set_scope({ tempFileName: outputTempFileName, scope: 'stream' }, sender);
+    await assert.rejects(manager.temp_file_read({ tempFileName: outputTempFileName }, receiver), /File not found/);
+    const client = await database.connect();
+    try
+    {
+      const { rows } = await client.query('SELECT stream_uuid, name, scope FROM file WHERE uuid = $1', [original.uuid]);
+      assert.deepEqual(rows, [{ stream_uuid: senderStream.uuid, name: outputTempFileName, scope: 'stream' }]);
+    }
+    finally
+    {
+      await client.end();
+    }
+
+    const raceName = { tempFileName: 'race.txt' };
+    const concurrent = await Promise.allSettled([
+      manager.temp_file_create({ ...raceName, scope: 'global' }, sender), manager.temp_file_create(raceName, receiver),
+    ]);
+    assert.equal(concurrent.filter(({ status }) => status === 'fulfilled').length, 1);
+    assert.match(concurrent.find(({ status }) => status === 'rejected').reason.message, /File path conflict/);
+  }
+  finally
+  {
+    await DbManager.removeDatabase(database.databaseName);
+    if (previousDatabase === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previousDatabase;
+  }
+});
 
 test('short memory survives an agent restart without changing other agent columns or rows', async (t) =>
 {

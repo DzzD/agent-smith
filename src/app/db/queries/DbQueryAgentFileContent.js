@@ -19,6 +19,7 @@ export class DbQueryAgentFileContent extends DbQueryObject
           'description', file.description,
           'owner', file.owner,
           'permanent', file.permanent,
+          'scope', file.scope,
           'active', file.active,
           'created_at', file.created_at,
           'updated_at', file.updated_at
@@ -26,6 +27,7 @@ export class DbQueryAgentFileContent extends DbQueryObject
         file.agent_uuid AS agent_uuid,
         file.stream_uuid AS stream_uuid,
         file.active AS active,
+        file.scope AS scope,
         file.name AS name,
         file.data AS file_data
       FROM file

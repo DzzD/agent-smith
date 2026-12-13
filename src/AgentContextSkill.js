@@ -3,10 +3,8 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
-import { randomUUID } from 'node:crypto';
 import { Agent } from './Agent.js';
 import { AgentSkill } from './AgentSkill.js';
-import { AgentUtils } from './AgentUtils.js';
 import { OpenAIEmbedding } from './net/client/openai/OpenAIEmbedding.js';
 
 export class AgentContextSkill extends AgentSkill
@@ -17,7 +15,7 @@ export class AgentContextSkill extends AgentSkill
   {
     super();
 
-    this.description = 'Reads conversation history, searches persisted stream events, and retrieves files from other agent streams.';
+    this.description = 'Reads conversation history, searches persisted stream events, and explicitly copies files between agent streams.';
     this.embeddingModel = model;
     this.embeddingClient = url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null;
     this.tools = [
@@ -56,16 +54,32 @@ export class AgentContextSkill extends AgentSkill
       {
         type: 'function',
         name: 'agent_context_get_stream_file',
-        description: 'Copies a temporary file by its full name from another stream of this agent into the current stream. Returns its local name.',
-        strict: true,
+        description: 'Explicitly copies a file from the specified stream into the current stream, even if the original is not global.',
         parameters: {
           type: 'object',
           properties: {
             channel: { type: 'string', description: 'Channel of the source stream.' },
             streamId: { type: 'string', description: 'Source stream containing the file.' },
-            tempFileName: { type: 'string', minLength: 1, description: 'Exact temporary file name in the source stream, including any folders.' },
+            inputTempFileName: { type: 'string', minLength: 1, description: 'Exact file path in the source stream.' },
+            outputTempFileName: { type: 'string', minLength: 1, description: 'Optional destination path. Defaults to the source path.' },
           },
-          required: ['channel', 'streamId', 'tempFileName'],
+          required: ['channel', 'streamId', 'inputTempFileName'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'agent_context_set_stream_file',
+        description: 'Copies a file from the current stream to an existing destination stream without sending a message.',
+        parameters: {
+          type: 'object',
+          properties: {
+            channel: { type: 'string', description: 'Channel of the destination stream.' },
+            streamId: { type: 'string', description: 'Identifier of the destination stream.' },
+            inputTempFileName: { type: 'string', minLength: 1, description: 'Exact file path in the current stream.' },
+            outputTempFileName: { type: 'string', minLength: 1, description: 'Optional destination path. Defaults to the source path.' },
+          },
+          required: ['channel', 'streamId', 'inputTempFileName'],
           additionalProperties: false,
         },
       },
@@ -116,27 +130,43 @@ export class AgentContextSkill extends AgentSkill
     return { event: event ?? null };
   }
 
-  async agent_context_get_stream_file({ channel, streamId, tempFileName: sourceFileName }, context)
+  async agent_context_get_stream_file({ channel, streamId, inputTempFileName, outputTempFileName = inputTempFileName }, context)
   {
-    const destination = context?.streamId;
-    if (!channel || !streamId || !context?.agentInput?.source || !destination
-      || destination === Agent.GLOBAL_STREAM_ID || streamId === Agent.GLOBAL_STREAM_ID)
+    const source = { channel, streamId };
+    const destination = { channel: context?.agentInput?.source, streamId: context?.streamId };
+    return await this.#copyStreamFile(inputTempFileName, outputTempFileName, source, destination);
+  }
+
+  async agent_context_set_stream_file({ channel, streamId, inputTempFileName, outputTempFileName = inputTempFileName }, context)
+  {
+    const source = { channel: context?.agentInput?.source, streamId: context?.streamId };
+    const destination = { channel, streamId };
+    const result = await this.#copyStreamFile(inputTempFileName, outputTempFileName, source, destination, { requireDestination: true });
+    return { ...result, channel, streamId };
+  }
+
+  async #copyStreamFile(sourceFileName, tempFileName, source, destination, { requireDestination = false } = {})
+  {
+    if ([source, destination].some(({ channel, streamId }) => !channel || !streamId || streamId === Agent.GLOBAL_STREAM_ID))
     {
-      throw new Error('Importing a stream file requires a source and destination in stream-local storage.');
+      throw new Error('Copying a stream file requires a source and destination in stream-local storage.');
     }
 
     const manager = this.agent.skills.get('TempFileManagerSkill');
     if (!manager)
     {
-      throw new Error('TempFileManagerSkill is required to import a stream file.');
+      throw new Error('TempFileManagerSkill is required to copy a stream file.');
     }
 
-    const file = await manager._getFile(sourceFileName, streamId, false, { agentInput: { source: channel } });
-    const fileName = sourceFileName.split('/').at(-1);
-    const tempFileName = `imports/${randomUUID()}/${AgentUtils.sanitizeFileName(fileName)}`;
+    if (requireDestination && !await this.agent.eventManager.resolveStream(destination.channel, destination.streamId, { create: false }))
+    {
+      throw new Error('The destination stream does not exist.');
+    }
+
+    const file = await manager._getFile(sourceFileName, source.streamId, false, { agentInput: { source: source.channel } });
     await manager.createFile({
-      streamId: destination, tempFileName, mimeType: file.mimeType, description: file.description, data: file.data,
-    }, context);
+      streamId: destination.streamId, tempFileName, mimeType: file.mimeType, description: file.description, data: file.data, scope: 'stream',
+    }, { agentInput: { source: destination.channel } });
     return { tempFileName, mimeType: file.mimeType, size: file.data.length };
   }
 

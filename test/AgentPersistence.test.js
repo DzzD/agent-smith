@@ -183,6 +183,7 @@ test('persists events and temp files through AppCore', async () =>
     tempFileName: globalFileName,
     mimeType: 'text/plain',
     description: 'Global listing test',
+    scope: 'global',
     owner: null,
     permanent: false,
     data: Buffer.from('global'),

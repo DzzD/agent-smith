@@ -141,6 +141,7 @@ export class OpenApiSkill extends AgentSkill
     await this.tempFileManagerSkill.temp_file_create({
       tempFileName: this.specCacheFileName,
       mimeType: 'application/json',
+      scope: 'global',
     }, globalContext);
     await this.tempFileManagerSkill.temp_file_insert({
       tempFileName: this.specCacheFileName,
@@ -153,10 +154,14 @@ export class OpenApiSkill extends AgentSkill
       .map((endpoint) => `${endpoint.method} ${endpoint.path}`)
       .join('\n');
 
-    await this.tempFileManagerSkill.temp_file_remove({ tempFileName: this.endpointsCacheFileName }, globalContext);
+    if ((await this.tempFileManagerSkill.getFiles(globalContext.streamId, globalContext)).has(this.endpointsCacheFileName))
+    {
+      await this.tempFileManagerSkill.temp_file_remove({ tempFileName: this.endpointsCacheFileName }, globalContext);
+    }
     await this.tempFileManagerSkill.temp_file_create({
       tempFileName: this.endpointsCacheFileName,
       mimeType: 'text/plain',
+      scope: 'global',
     }, globalContext);
     await this.tempFileManagerSkill.temp_file_insert({
       tempFileName: this.endpointsCacheFileName,
@@ -311,6 +316,7 @@ export class OpenApiSkill extends AgentSkill
     return {
       ...context,
       streamId: Agent.GLOBAL_STREAM_ID,
+      outputFileScope: 'global',
     };
   }
 

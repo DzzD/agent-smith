@@ -26,6 +26,8 @@ export class TempFileManagerSkill extends AgentSkill
     super();
 
     this.description = 'Creates, reads, edits, lists, searches and removes files using logical paths. Large reads are paginated.';
+    const fileName = { type: 'string', description: TempFileManagerSkill.#tempFileNameDescription };
+    const scope = { type: 'string', enum: ['stream', 'global'] };
 
     this.tools = [
       {
@@ -55,8 +57,28 @@ export class TempFileManagerSkill extends AgentSkill
               type: 'string',
               description: 'Optional initial UTF-8 content. Supported only for text MIME types.',
             },
+            scope,
           },
           required: ['tempFileName'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'temp_file_set_scope',
+        description: 'Changes the visibility of a file in its original stream without moving or copying it.',
+        parameters: {
+          type: 'object', properties: { tempFileName: fileName, scope }, required: ['tempFileName', 'scope'], additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
+        name: 'temp_file_move',
+        description: 'Renames or moves a file to a different logical path without changing its original stream or scope.',
+        parameters: {
+          type: 'object',
+          properties: { tempFileName: fileName, outputTempFileName: fileName },
+          required: ['tempFileName', 'outputTempFileName'],
           additionalProperties: false,
         },
       },
@@ -289,6 +311,7 @@ export class TempFileManagerSkill extends AgentSkill
               type: 'string',
               description: 'User who owns or is associated with this file. Use the display name available in the conversation.',
             },
+            scope,
           },
           required: ['inputTempFileName', 'outputTempFileName'],
           additionalProperties: false,
@@ -323,7 +346,7 @@ export class TempFileManagerSkill extends AgentSkill
 
     try
     {
-      await query.search('"agent_uuid" = $1 AND "stream_uuid" IS NULL', [await this.#resolveAgentUuid()]);
+      await query.search(`"agent_uuid" = $1 AND "stream_uuid" IS NULL AND "scope" = 'global'`, [await this.#resolveAgentUuid()]);
 
       while (await query.next())
       {
@@ -407,6 +430,8 @@ export class TempFileManagerSkill extends AgentSkill
     - Use dedicated processing skills for structured or binary files.
     - File names may include "/" for logical organization, for example "myFolder/myFile.txt".
     - File names must include an extension matching the actual file format.
+    - Use temp_file_set_scope to share a file or make it private again. Modify, move, remove, or change scope only from its original stream.
+    - Use temp_file_move to rename or change the logical path without copying. Conflicting paths are rejected.
     - Use the exact tempFileName returned by tools.
     - Prefer lineNumbers: true before constructing a diff.
     - Prefer temp_file_search when looking for specific text.
@@ -573,26 +598,18 @@ export class TempFileManagerSkill extends AgentSkill
 
   async getFiles(streamId, context = {})
   {
-    const normalizedStreamId = this._resolveStreamId(streamId);
-    const stream = normalizedStreamId === Agent.GLOBAL_STREAM_ID
-      ? null
-      : await this.#resolveStream(this._resolveChannelUid(normalizedStreamId, context), normalizedStreamId, { create: false });
+    return await this.#listFiles(streamId, context, false);
+  }
 
-    if (normalizedStreamId !== Agent.GLOBAL_STREAM_ID && !stream)
-    {
-      return new Map();
-    }
-
+  async #listFiles(streamId, context, includeGlobal)
+  {
+    const { filter, params } = await this.#fileVisibility(streamId, context, includeGlobal);
     const query = new DbQueryAgentFiles();
     const files = new Map();
 
     try
     {
-      const filter = normalizedStreamId === Agent.GLOBAL_STREAM_ID
-        ? '"agent_uuid" = $1 AND "stream_uuid" IS NULL AND "active" = TRUE'
-        : '"stream_uuid" = $1 AND "active" = TRUE';
-      const filterValue = normalizedStreamId === Agent.GLOBAL_STREAM_ID ? await this.#resolveAgentUuid() : stream.uuid;
-      await query.search(filter, [filterValue], { order: '"name" ASC' });
+      await query.search(filter, params, { order: '"name" ASC' });
 
       while (await query.next())
       {
@@ -609,25 +626,10 @@ export class TempFileManagerSkill extends AgentSkill
 
   async _getReadableFiles(streamId, context = {})
   {
-    const normalizedStreamId = this._resolveStreamId(streamId);
-    const streamFiles = await this.getFiles(normalizedStreamId, context);
-
-    if (normalizedStreamId === Agent.GLOBAL_STREAM_ID)
-    {
-      return streamFiles;
-    }
-
-    const combinedFiles = new Map(await this.getFiles(Agent.GLOBAL_STREAM_ID, context));
-
-    for (const [tempFileName, file] of streamFiles.entries())
-    {
-      combinedFiles.set(tempFileName, file);
-    }
-
-    return combinedFiles;
+    return await this.#listFiles(streamId, context, true);
   }
 
-  async temp_file_create({ tempFileName, mimeType = null, description = null, owner = null, content = null }, context = {})
+  async temp_file_create({ tempFileName, mimeType = null, description = null, owner = null, content = null, scope = 'stream' }, context = {})
   {
     const streamId = context.streamId;
     const normalizedTempFileName = this._normalizeTempFileName(tempFileName, 'tempFileName');
@@ -655,11 +657,6 @@ export class TempFileManagerSkill extends AgentSkill
       data = Buffer.from(normalizedContent, 'utf8');
     }
 
-    if ((await this.getFiles(streamId, context)).has(normalizedTempFileName))
-    {
-      throw new Error(`File already exists: ${normalizedTempFileName}`);
-    }
-
     await this.createFile({
       streamId,
       tempFileName: normalizedTempFileName,
@@ -667,18 +664,39 @@ export class TempFileManagerSkill extends AgentSkill
       description,
       owner: normalizedOwner,
       permanent: false,
+      scope,
       data,
     }, context);
 
     return `File created: ${normalizedTempFileName} (${normalizedMimeType}) size=${data.length}`;
   }
 
+  async temp_file_set_scope({ tempFileName, scope }, context = {})
+  {
+    const name = this._normalizeTempFileName(tempFileName);
+    this.#assertScope(scope, context.streamId);
+    const file = await this._assertMutableFile(name, context.streamId, context);
+    file.scope = scope;
+    await this.#persistFile(file);
+    return { tempFileName: name, scope: file.scope };
+  }
+
+  async temp_file_move({ tempFileName, outputTempFileName }, context = {})
+  {
+    const name = this._normalizeTempFileName(tempFileName);
+    const outputName = this._normalizeTempFileName(outputTempFileName, 'outputTempFileName');
+    if (!AgentUtils.hasFileExtension(outputName)) throw new Error(`File name must include an extension: ${outputName}`);
+    const file = await this._assertMutableFile(name, context.streamId, context);
+    file.name = outputName;
+    await this.#persistFile(file);
+    return { tempFileName: outputName, scope: file.scope };
+  }
+
   async temp_file_remove({ tempFileName }, context = {})
   {
     const streamId = context.streamId;
     const normalizedTempFileName = this._normalizeTempFileName(tempFileName, 'tempFileName');
-    await this._assertMutableFile(normalizedTempFileName, streamId, context);
-    const file = await this.#getDbFile(streamId, normalizedTempFileName, context);
+    const file = await this._assertMutableFile(normalizedTempFileName, streamId, context);
     await file.delete();
     return `File removed: ${normalizedTempFileName}`;
   }
@@ -735,6 +753,7 @@ export class TempFileManagerSkill extends AgentSkill
           dateCreated: file.dateCreated,
           description: file.description,
           owner: file.owner,
+          scope: file.scope ?? 'stream',
         })),
       },
       null,
@@ -1515,8 +1534,9 @@ export class TempFileManagerSkill extends AgentSkill
     return grepLines.join('\n');
   }
 
-  async temp_file_save_as({ inputTempFileName, outputTempFileName, mimeType = null, sourceEncoding = 'raw', description = null, owner = null }, context = {})
+  async temp_file_save_as(args, context = {})
   {
+    const { inputTempFileName, outputTempFileName, mimeType = null, sourceEncoding = 'raw', description = null, owner = null, scope = 'stream' } = args;
     const streamId = context.streamId;
     const normalizedInputTempFileName = this._normalizeTempFileName(inputTempFileName, 'inputTempFileName');
     const normalizedOutputTempFileName = this._normalizeTempFileName(outputTempFileName, 'outputTempFileName');
@@ -1552,11 +1572,6 @@ export class TempFileManagerSkill extends AgentSkill
       outputData = AgentUtils.decodeBase64(sourceFile.data.toString('utf8'));
     }
 
-    if ((await this.getFiles(streamId, context)).has(normalizedOutputTempFileName))
-    {
-      throw new Error(`File already exists: ${normalizedOutputTempFileName}`);
-    }
-
     await this.createFile({
       streamId,
       tempFileName: normalizedOutputTempFileName,
@@ -1564,6 +1579,7 @@ export class TempFileManagerSkill extends AgentSkill
       description: normalizedDescription,
       owner: normalizedOwner,
       permanent: false,
+      scope,
       data: outputData,
     }, context);
 
@@ -1573,6 +1589,7 @@ export class TempFileManagerSkill extends AgentSkill
       size: outputData.length,
       description: normalizedDescription,
       owner: normalizedOwner,
+      scope,
     };
   }
 
@@ -1581,7 +1598,7 @@ export class TempFileManagerSkill extends AgentSkill
     const streamId = context.streamId;
     const normalizedInputFileName = this._normalizeTempFileName(inputFileName, 'inputFileName');
     const normalizedOutputFileName = this._normalizeTempFileName(outputFileName, 'outputFileName');
-    const inputFile = await this._getFile(normalizedInputFileName, streamId, false, context);
+    const inputFile = await this._getFile(normalizedInputFileName, streamId, true, context);
 
     if (!AgentUtils.isTextMimeType(inputFile.mimeType))
     {
@@ -1594,13 +1611,6 @@ export class TempFileManagerSkill extends AgentSkill
     const html = inputFile.data.toString('utf8');
     const text = this._convertHtmlToReadableText(html);
     const outputData = Buffer.from(text, 'utf8');
-    const streamFiles = await this.getFiles(streamId, context);
-
-    if (streamFiles.has(normalizedOutputFileName))
-    {
-      await this._assertMutableFile(normalizedOutputFileName, streamId, context);
-    }
-
     await this.createFile({
       streamId,
       tempFileName: normalizedOutputFileName,
@@ -1640,6 +1650,7 @@ export class TempFileManagerSkill extends AgentSkill
       description,
       owner: normalizedOwner,
       permanent,
+      scope: 'global',
       data: buffer,
     }, context);
 
@@ -1725,35 +1736,22 @@ export class TempFileManagerSkill extends AgentSkill
 
   async _getFile(tempFileName, streamId, allowGlobalFallback = true, context = {})
   {
-    const normalizedStreamId = this._resolveStreamId(streamId);
-    const streamFile = await this.#getDbFile(normalizedStreamId, tempFileName, context, { content: true });
-
-    if (streamFile)
-    {
-      return this._toFileRecord(streamFile);
-    }
-
-    if (allowGlobalFallback && normalizedStreamId !== Agent.GLOBAL_STREAM_ID)
-    {
-      const globalFile = await this.#getDbFile(Agent.GLOBAL_STREAM_ID, tempFileName, context, { content: true });
-
-      if (globalFile)
-      {
-        return this._toFileRecord(globalFile);
-      }
-    }
+    const file = await this.#getDbFile(streamId, tempFileName, context, { content: true, includeGlobal: allowGlobalFallback });
+    if (file) return this._toFileRecord(file);
 
     throw new Error(`File not found: ${tempFileName}`);
   }
 
   async _assertMutableFile(tempFileName, streamId, context = {})
   {
-    const file = await this._getFile(tempFileName, streamId, false, context);
+    const file = await this.#getDbFile(streamId, tempFileName, context);
+    if (!file) throw new Error(`File not found: ${tempFileName}`);
 
     if (file.permanent)
     {
       throw new Error(TempFileManagerSkill.#permanentFileErrorMessage);
     }
+    return file;
   }
 
   _normalizeTempFileName(tempFileName, parameterName = 'tempFileName')
@@ -1915,53 +1913,50 @@ export class TempFileManagerSkill extends AgentSkill
     await this._saveFileRecord(file, streamId, context);
   }
 
-  async createFile({ streamId, tempFileName, mimeType, description, owner = null, permanent, data }, context = {})
+  async createFile({ streamId, tempFileName, mimeType, description, owner = null, permanent, data, scope = 'stream' }, context = {})
   {
-    const file = {
-      name: tempFileName,
-      mimeType,
-      data,
-      description,
-      owner,
-      dateCreated: Date.now(),
-      permanent,
-      eventUuid: context.eventUuid ?? null,
-    };
+    const normalizedStreamId = this._resolveStreamId(streamId);
+    this.#assertScope(scope, normalizedStreamId);
+    const name = this._normalizeTempFileName(tempFileName);
+    const stream = normalizedStreamId === Agent.GLOBAL_STREAM_ID
+      ? null
+      : await this.#resolveStream(this._resolveChannelUid(normalizedStreamId, context), normalizedStreamId);
+    const file = new AgentFile();
+    Object.assign(file, {
+      agentUuid: await this.#resolveAgentUuid(), streamUuid: stream?.uuid ?? null, name, scope,
+      mimeType: mimeType ?? null, data: Buffer.isBuffer(data) ? data : Buffer.from(data ?? ''),
+      description: description ?? null, owner, permanent: permanent === true, active: true, eventUuid: context.eventUuid ?? null,
+    });
+    await this.#persistFile(file, true);
+    return this._toFileRecord(file);
+  }
 
-    const stored = await this._saveFileRecord(file, streamId, context);
-    file.uuid = stored.uuid;
-    return file;
+  #assertScope(scope, streamId)
+  {
+    if (scope !== 'stream' && scope !== 'global') throw new Error('scope must be "stream" or "global".');
+    if (streamId === Agent.GLOBAL_STREAM_ID && scope !== 'global') throw new Error('A file without an origin stream must be global.');
+  }
+
+  async #persistFile(file, insert = false)
+  {
+    try
+    {
+      if (!await file.save(insert)) throw new Error(`Could not save file: ${file.name}`);
+    }
+    catch (error)
+    {
+      const code = error.originalError?.code ?? error.originalError?.originalError?.code ?? error.code;
+      if (code === '23505') throw new Error(`File path conflict: ${file.name}`, { cause: error });
+      throw error;
+    }
   }
 
   async _saveFileRecord(file, streamId, context = {})
   {
-    const normalizedStreamId = this._resolveStreamId(streamId);
-    const stream = normalizedStreamId === Agent.GLOBAL_STREAM_ID
-      ? null
-      : await this.#resolveStream(this._resolveChannelUid(normalizedStreamId, context), normalizedStreamId);
-    const current = await this.#getDbFile(normalizedStreamId, file.name, context, { content: true });
-    const dbFile = current ?? new AgentFile();
-
-    if (!current)
-    {
-      dbFile.agentUuid = await this.#resolveAgentUuid();
-      dbFile.streamUuid = stream?.uuid ?? null;
-      dbFile.name = file.name;
-    }
-
-    dbFile.mimeType = file.mimeType ?? null;
-    dbFile.data = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? '');
-    dbFile.description = file.description ?? null;
-    dbFile.owner = file.owner ?? null;
-    dbFile.permanent = file.permanent === true;
-    dbFile.active = file.active ?? true;
-
-    if (!current)
-    {
-      dbFile.eventUuid = file.eventUuid ?? null;
-    }
-    await dbFile.save(!current);
-    return dbFile;
+    const current = await this._assertMutableFile(file.name, streamId, context);
+    if (current.uuid !== file.uuid) throw new Error(`File changed: ${file.name}`);
+    current.data = file.data;
+    await this.#persistFile(current);
   }
 
   _toFileRecord(file, size = null)
@@ -1975,6 +1970,7 @@ export class TempFileManagerSkill extends AgentSkill
       description: file.description,
       owner: file.owner,
       active: file.active === true,
+      scope: file.scope,
       eventUuid: file.eventUuid ?? null,
       dateCreated: new Date(file.createdAt).getTime(),
       permanent: file.permanent === true,
@@ -2019,34 +2015,37 @@ export class TempFileManagerSkill extends AgentSkill
   {
     if (typeof streamId !== 'string' || !streamId.trim())
     {
-      throw new Error('streamId is required. Use Agent.GLOBAL_STREAM_ID for global scope.');
+      throw new Error('streamId is required.');
     }
 
     return streamId.trim();
   }
 
-  async #getDbFile(streamId, name, context = {}, { content = false } = {})
+  async #fileVisibility(streamId, context, includeGlobal)
   {
     const normalizedStreamId = this._resolveStreamId(streamId);
-    const stream = normalizedStreamId === Agent.GLOBAL_STREAM_ID
-      ? null
-      : await this.#resolveStream(this._resolveChannelUid(normalizedStreamId, context), normalizedStreamId, { create: false });
-
-    if (normalizedStreamId !== Agent.GLOBAL_STREAM_ID && !stream)
+    const agentUuid = await this.#resolveAgentUuid();
+    const agentFilter = '"agent_uuid" = $1 AND "active" = TRUE';
+    if (normalizedStreamId === Agent.GLOBAL_STREAM_ID)
     {
-      return null;
+      return { filter: `${agentFilter} AND "stream_uuid" IS NULL AND "scope" = 'global'`, params: [agentUuid] };
     }
 
+    const channelUid = this._resolveChannelUid(normalizedStreamId, context);
+    const stream = await this.#resolveStream(channelUid, normalizedStreamId, { create: false });
+    const visibility = includeGlobal ? `("stream_uuid" = $2 OR "scope" = 'global')` : '"stream_uuid" = $2';
+    return { filter: `${agentFilter} AND ${visibility}`, params: [agentUuid, stream?.uuid ?? null] };
+  }
+
+  async #getDbFile(streamId, name, context = {}, { content = false, includeGlobal = false } = {})
+  {
+    const { filter, params } = await this.#fileVisibility(streamId, context, includeGlobal);
     const QueryClass = content ? DbQueryAgentFileContent : DbQueryAgentFiles;
     const query = new QueryClass();
 
     try
     {
-      const filter = normalizedStreamId === Agent.GLOBAL_STREAM_ID
-        ? '"agent_uuid" = $1 AND "stream_uuid" IS NULL AND "name" = $2 AND "active" = TRUE'
-        : '"stream_uuid" = $1 AND "name" = $2 AND "active" = TRUE';
-      const filterValue = normalizedStreamId === Agent.GLOBAL_STREAM_ID ? await this.#resolveAgentUuid() : stream.uuid;
-      await query.search(filter, [filterValue, name], { limit: 1 });
+      await query.search(`${filter} AND "name" = $${params.length + 1}`, [...params, name], { limit: 1 });
 
       if (!(await query.next()))
       {
@@ -2065,6 +2064,7 @@ export class TempFileManagerSkill extends AgentSkill
         description: query.file.description,
         owner: query.file.owner,
         permanent: query.file.permanent,
+        scope: query.file.scope,
         active: query.file.active,
         created_at: query.file.createdAt,
         updated_at: query.file.updatedAt,

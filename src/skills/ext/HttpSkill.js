@@ -591,6 +591,7 @@ export class HttpSkill extends AgentSkill
     await this.tempFileManagerSkill.temp_file_create({
       tempFileName: outputFileName,
       mimeType,
+      scope: context.outputFileScope,
     }, { ...context, streamId: context.streamId });
 
     if (encoding === 'utf8')

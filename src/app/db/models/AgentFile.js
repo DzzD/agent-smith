@@ -12,6 +12,25 @@ import { AgentEvent } from './AgentEvent.js';
 
 export class AgentFile extends CoreAgentFile
 {
+  constructor(connectionUid = null)
+  {
+    super(connectionUid);
+    this._fields.scope ??= {
+      columnName: 'scope', attributeName: '_scope', isPrimaryKey: false,
+      dataType: 'text', isNullable: false, defaultValue: "'stream'::text", foreignKey: null,
+    };
+  }
+
+  get scope()
+  {
+    return this._scope ?? 'stream';
+  }
+
+  set scope(value)
+  {
+    this._scope = value;
+  }
+
   static async browserExtensionAttachment(streamUuid, fileUuid)
   {
     const file = new AgentFile();
