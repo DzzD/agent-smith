@@ -7,6 +7,7 @@ import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
 import { AgentMemory } from '../src/app/db/models/AgentMemory.js';
 import { MemoryEngine } from '../src/MemoryEngine.js';
+import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 
 test('recall discards superseded work, reuses active keywords, and rotates only the current stream references', async (t) =>
 {
@@ -492,6 +493,57 @@ test('Agent can opt out of automatic memory through its factory', async (t) =>
   assert.equal(userPrompt.length, 2);
   assert.match(userPrompt[0].content, /<runtime_protocol>/);
   assert.match(userPrompt[1].content, /\n<runtime_state>/);
+});
+
+test('delegated tasks cannot read or feed shared memory, unlike conversations and calendar runs', async (t) =>
+{
+  const agent = new Agent();
+  const eventManager = agent.createEventManager();
+  agent.eventManager = eventManager;
+  const task = new AgentInput({ source: 'task' }).addStream('child');
+  const webchat = new AgentInput({ source: 'webchat' }).addStream('parent');
+  const calendar = new AgentInput({ source: 'calendar' }).addStream('calendar-run');
+  for (const input of [task, webchat, calendar]) agent.registerInput(input);
+  const skill = new MemorySkill({ apiKey: 'test-key', model: 'memory-model' });
+  agent.registerSkill(skill);
+  const recall = t.mock.fn(() => '<long_term_memory_index>Recall</long_term_memory_index>');
+  const injectEvent = t.mock.fn();
+  const scheduleRecall = t.mock.fn();
+  agent.memoryEngine = { getMemoryBlocks: () => ['<short_term>Shared fact</short_term>'], getRecallBlock: recall, injectEvent, scheduleRecall };
+  t.mock.method(agent, 'buildEndContextPrompt', async () => '');
+  t.mock.method(eventManager, 'resolveStream', async () => ({ uuid: 'stream-uuid' }));
+  const save = t.mock.method(AgentEvent.prototype, 'save', async function () { this.sequence = '1'; });
+
+  const delegatedContext = [{ role: 'user', content: 'Explicit background from the parent' }];
+  const child = await agent.getContext('child', delegatedContext, task);
+  assert.deepEqual(child.userPrompt[0], delegatedContext[0]);
+  assert.equal(child.memoryMessage, null);
+  assert.deepEqual(child.memorySections, {});
+  assert.doesNotMatch(child.skillsPrompt, /MemorySkill|memory_remember/);
+  assert.equal(agent.buildModelTools(undefined, 'child').some(({ function: tool }) => tool.name.startsWith('memory_')), false);
+  assert.equal(agent.findSkillByToolName('memory_memorize', undefined, 'child'), null);
+  await assert.rejects(skill.execute('memory_get', {}, { agentInput: task, streamId: 'child' }), /unavailable in delegated tasks/);
+  await assert.rejects(skill.execute('memory_forget', {}, { agentInput: task, streamId: 'child' }), /unavailable in delegated tasks/);
+
+  for (const [input, streamId] of [[webchat, 'parent'], [calendar, 'calendar-run']])
+  {
+    const context = await agent.getContext(streamId, [], input);
+    assert.match(context.memoryMessage.content, /Shared fact/);
+    assert.match(context.memoryMessage.content, /Recall/);
+    assert.match(context.skillsPrompt, /MemorySkill/);
+    assert.equal(agent.findSkillByToolName('memory_get', undefined, streamId), skill);
+  }
+  assert.deepEqual(recall.mock.calls.map(({ arguments: args }) => args), [['webchat', 'parent'], ['calendar', 'calendar-run']]);
+
+  for (const [source, streamId] of [['task', 'child'], ['webchat', 'parent'], ['calendar', 'calendar-run']])
+  {
+    await eventManager.push({ type: 'input_message', source, streamId, data: 'Instructions' });
+    await eventManager.push({ type: 'output_message', source, streamId, data: 'Reply' });
+    await eventManager.push({ type: 'input_file', source, streamId, data: 'Attachment' });
+  }
+  assert.equal(save.mock.callCount(), 9);
+  assert.deepEqual(injectEvent.mock.calls.map(({ arguments: [event] }) => event.channel), ['webchat', 'webchat', 'calendar', 'calendar']);
+  assert.deepEqual(scheduleRecall.mock.calls.map(({ arguments: [event] }) => event.channel), ['webchat', 'calendar']);
 });
 
 test('Agent includes current members and shared memory in the request budget without persisting them', async (t) =>

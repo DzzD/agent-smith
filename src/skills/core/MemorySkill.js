@@ -126,6 +126,22 @@ export class MemorySkill extends AgentSkill
     ];
   }
 
+  getTools(streamId)
+  {
+    return this.agent?.getInputByStreamId(streamId)?.source === 'task' ? [] : super.getTools(streamId);
+  }
+
+  buildSkillNode(options = {})
+  {
+    return this.getTools(options.streamId).length ? super.buildSkillNode(options) : '';
+  }
+
+  async execute(toolName, args, context)
+  {
+    if (context?.agentInput?.source === 'task') throw new Error('Memory tools are unavailable in delegated tasks.');
+    return await super.execute(toolName, args, context);
+  }
+
   get usage()
   {
     return `
@@ -149,7 +165,7 @@ export class MemorySkill extends AgentSkill
       Use memory_forget only when the user explicitly asks to delete a durable memory. Identify the intended UUID first; ask for clarification if ambiguous.
       Deleting a memory does not delete conversation history, short- or medium-term facts, or copies of its files outside memory.
 
-      All memories and their attachments are accessible from any stream of this agent, never from other agents.
+      Memories and attachments belong to this agent and are not available in delegated tasks.
       The originating stream is kept as provenance in streamUuid; older memories may have no recorded origin.
 
       Prefer several focused memories over one memory containing unrelated subjects.

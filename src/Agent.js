@@ -1298,8 +1298,9 @@ ${triggerState}</runtime_protocol>
       userPrompt.push(volatileMessage(membersPrompt));
     }
 
-    const memoryBlocks = this.memoryEngine?.getMemoryBlocks() ?? [];
-    const recallBlock = this.memoryEngine?.getRecallBlock?.(input.source, streamId);
+    const memoryEngine = input.source === 'task' ? null : this.memoryEngine;
+    const memoryBlocks = memoryEngine?.getMemoryBlocks() ?? [];
+    const recallBlock = memoryEngine?.getRecallBlock?.(input.source, streamId);
     const memorySections = {};
     for (const [name, block] of [
       ['long_term_index', recallBlock],

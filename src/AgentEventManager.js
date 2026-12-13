@@ -184,15 +184,16 @@ export class AgentEventManager
     pushedEvent.createdAt = dbEvent.createdAt;
     pushedEvent.sequence = dbEvent.sequence == null ? null : String(dbEvent.sequence);
 
-    if (this.agent.memoryEngine && (type === 'input_message' || type === 'output_message'))
+    const memoryEngine = channelUid === 'task' ? null : this.agent.memoryEngine;
+    if (memoryEngine && (type === 'input_message' || type === 'output_message'))
     {
       const beforeSequence = pushedEvent.sequence;
-      this.agent.memoryEngine.injectEvent(this.#projectMemoryMessage(channelUid, streamId, pushedEvent),
+      memoryEngine.injectEvent(this.#projectMemoryMessage(channelUid, streamId, pushedEvent),
         (limit) => this.getMemoryHistory(channelUid, streamId, limit, { beforeSequence }));
     }
-    else if (this.agent.memoryEngine && type.startsWith('input_'))
+    else if (memoryEngine && type.startsWith('input_'))
     {
-      this.agent.memoryEngine.scheduleRecall({ type, channel: channelUid, stream: streamId },
+      memoryEngine.scheduleRecall({ type, channel: channelUid, stream: streamId },
         (limit) => this.getMemoryHistory(channelUid, streamId, limit, { beforeSequence: pushedEvent.sequence }));
     }
 
