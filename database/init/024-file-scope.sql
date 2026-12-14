@@ -3,7 +3,7 @@ BEGIN;
 ALTER TABLE file ADD COLUMN scope TEXT NOT NULL DEFAULT 'stream' CHECK (scope IN ('stream', 'global'));
 
 CREATE INDEX file_agent_name_idx ON file(agent_uuid, name);
-DROP INDEX file_global_name_uidx;
+DROP INDEX IF EXISTS file_global_name_uidx;
 CREATE UNIQUE INDEX file_legacy_unscoped_path_uidx ON file(agent_uuid, name) WHERE stream_uuid IS NULL AND scope = 'stream';
 CREATE UNIQUE INDEX file_agent_global_path_uidx ON file(agent_uuid, name) WHERE scope = 'global';
 
