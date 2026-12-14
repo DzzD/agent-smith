@@ -103,8 +103,8 @@ export class Agent
     }
     this.openAIUrl = openAIUrl;
     this.openAIKey = openAIKey;
-    this.openAIModel = 'deepseek-v4.1-flash-1017-mm';
-    // this.openAIModel = openAIModel;
+    // this.openAIModel = 'deepseek-v4.1-flash-1017-mm';
+    this.openAIModel = openAIModel;
     this.openAIStream = openAIStream;
     this.openAIClient = null;
     this.eventManager = null;

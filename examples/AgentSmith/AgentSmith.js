@@ -311,12 +311,7 @@ export class AgentSmith extends Agent
 
   createMemoryEngine()
   {
-    const engine = super.createMemoryEngine();
-    const env = process.env;
-    engine.llm.url = env.AGENT_MEMORY_OPENAI_URL || engine.llm.url;
-    engine.llm.apiKey = env.AGENT_MEMORY_OPENAI_KEY || engine.llm.apiKey;
-    engine.llm.request.model = env.AGENT_MEMORY_OPENAI_MODEL || engine.llm.request.model;
-    return engine;
+    return null;
   }
 
   async start()
