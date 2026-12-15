@@ -2,6 +2,8 @@ import { DbObject } from '../DbObject.js';
 
 export class AgentImage extends DbObject
 {
+  _databaseName = 'agent_smith';
+
   async find(uuid, type)
   {
     const [image] = await this.executeStatement(`SELECT content_type, content

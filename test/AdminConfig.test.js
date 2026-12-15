@@ -438,6 +438,29 @@ test('a shared database connection provisions its API account once and checks th
   assert.deepEqual(await (await fetch(`${base}/status`, { headers })).json(), []);
 });
 
+test('agent images use the registered database name when the physical name differs', async t =>
+{
+  const previous = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = 'demo_assistants';
+  DbManager.addDatabase({ name: 'agent_smith', database: 'demo_assistants' });
+  t.after(async () =>
+  {
+    if (previous === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previous;
+    await DbManager.removeDatabase('agent_smith');
+  });
+  const image = { content_type: 'image/png', content: Buffer.from('avatar') };
+  const rows = [image];
+  const query = t.mock.method(DbConnector.prototype, 'query', async function ()
+  {
+    assert.equal(this.databaseName, 'agent_smith');
+  });
+  t.mock.method(DbConnector.prototype, 'next', async () => rows.shift());
+
+  assert.deepEqual(await new AgentImage().find('bcaea454-eee8-49b0-bff6-b6979a439bb0', 'avatar'), image);
+  assert.equal(query.mock.callCount(), 1);
+});
+
 test('PostgreSQL stores typed agent images and timestamps all application tables', async t =>
 {
   const database = await PostgresTestDatabase.create(t);
