@@ -19,9 +19,7 @@ export class AdminStaticServerComponent extends StaticFileServerComponent
 
   async start()
   {
-    this.server.application.get('/admin', (request, response, next) =>
-      request.path.endsWith('/') ? next() : response.redirect(302, '/admin/'));
-    this.server.application.use('/admin', async (request, response, next) =>
+    this.server.application.use(async (request, response, next) =>
     {
       if (!['GET', 'HEAD'].includes(request.method) || /^\/api(?:\/|$)/.test(request.path)) return next();
       try

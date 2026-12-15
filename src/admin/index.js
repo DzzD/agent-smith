@@ -23,4 +23,4 @@ const server = new AdminServer();
 const host = env.AGENT_ADMIN_HTTP_HOST || '127.0.0.1';
 await server.start(host, Number(env.AGENT_ADMIN_HTTP_PORT ?? 31750));
 const urlHost = host.includes(':') ? `[${host}]` : host;
-Log.info(`[AdminServer] Back-office disponible sur http://${urlHost}:${server.httpServer.address().port}/admin/`);
+Log.info(`[AdminServer] Back-office disponible sur http://${urlHost}:${server.httpServer.address().port}/`);

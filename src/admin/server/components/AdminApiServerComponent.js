@@ -15,7 +15,7 @@ export class AdminApiServerComponent extends ServerComponent
 
   cookieOptions(request)
   {
-    return { path: '/admin', httpOnly: true, sameSite: 'strict', secure: request.secure };
+    return { path: '/', httpOnly: true, sameSite: 'strict', secure: request.secure };
   }
 
   isUuid(value)
@@ -25,7 +25,7 @@ export class AdminApiServerComponent extends ServerComponent
 
   route(method, path, handler, { auth = true, admin = false, limit = '128kb' } = {})
   {
-    this.server.application[method](`/admin/api${path}`, express.json({ limit }), async (request, response) =>
+    this.server.application[method](`/api${path}`, express.json({ limit }), async (request, response) =>
     {
       response.set('Cache-Control', 'no-store');
       if (method !== 'get' && request.get('x-smith-admin') !== '1')

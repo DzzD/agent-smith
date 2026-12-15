@@ -120,7 +120,7 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   const server = new AdminServer();
   await server.start('127.0.0.1', 0);
   t.after(() => server.stop());
-  const base = `http://127.0.0.1:${server.httpServer.address().port}/admin/`;
+  const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
   for (const resource of ['', 'app/js/Application.js', 'app/js/Component.js', 'app/js/Loader.js', 'app/css/theme.css', 'app/css/application.css', 'app/css/styles.css', 'core/js/CoreApplication.js', 'application.tpl.html',
     'core/assets/icons/feather/info.svg', 'core/assets/icons/feather/settings.svg',
     'components/configuration/ConfigScreen.js', 'components/config-grid/config-grid-component.tpl.html',
@@ -132,10 +132,13 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
     assert.equal(response.status, 200, resource);
     await response.arrayBuffer();
   }
+  assert.equal((await fetch(base + 'admin/', { redirect: 'manual' })).status, 404);
+  assert.equal((await fetch(base + 'admin/api/config')).status, 404);
   assert.equal((await fetch(base + 'api/config')).status, 401);
   const commonHeaders = { 'content-type': 'application/json', 'x-smith-admin': '1' };
   const login = await fetch(base + 'api/session', { method: 'POST', headers: commonHeaders, body: '{}' });
   assert.equal(login.status, 200);
+  assert.match(login.headers.get('set-cookie'), /; Path=\/;/);
   assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const auth = { ...commonHeaders, cookie };
@@ -301,7 +304,7 @@ test('shared connections keep configuration local and delegate avatar storage to
   const admin = new AdminServer();
   await admin.start('127.0.0.1', 0);
   t.after(() => admin.stop());
-  const base = `http://127.0.0.1:${admin.httpServer.address().port}/admin/api/`;
+  const base = `http://127.0.0.1:${admin.httpServer.address().port}/api/`;
   const endpoint = `http://127.0.0.1:${remote.httpServer.address().port}`;
   const headers = { 'content-type': 'application/json', 'x-smith-admin': '1', cookie: `smith_admin_session=${session}` };
   const send = (path, method, value) => fetch(base + path, { method, headers, body: JSON.stringify(value) });
@@ -404,7 +407,7 @@ test('a shared database connection provisions its API account once and checks th
   const admin = new AdminServer();
   await admin.start('127.0.0.1', 0);
   t.after(() => admin.stop());
-  const base = `http://127.0.0.1:${admin.httpServer.address().port}/admin/api/agents`;
+  const base = `http://127.0.0.1:${admin.httpServer.address().port}/api/agents`;
   const headers = { 'content-type': 'application/json', 'x-smith-admin': '1', cookie: `smith_admin_session=${session}` };
   const connect = (agentUuid, requestHeaders = headers) => fetch(`${base}/connect`, {
     method: 'POST', headers: requestHeaders, body: JSON.stringify({ agentUuid }),
