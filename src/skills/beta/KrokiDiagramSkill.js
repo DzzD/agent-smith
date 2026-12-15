@@ -14,8 +14,13 @@ import { AgentUtils } from '../../AgentUtils.js';
  */
 export class KrokiDiagramSkill extends AgentSkill
 {
+  #apiKey;
+  #settings;
+
   constructor({
     endpoint = 'https://kroki.io',
+    apiKey,
+    settings,
     maxSourceLength = 1024 * 1024,
     maxResponseLength = 10 * 1024 * 1024,
     userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
@@ -24,6 +29,8 @@ export class KrokiDiagramSkill extends AgentSkill
     super();
 
     this.endpoint = endpoint;
+    this.#apiKey = apiKey?.trim();
+    this.#settings = settings;
     this.maxSourceLength = maxSourceLength;
     this.maxResponseLength = maxResponseLength;
     this.userAgent = userAgent;
@@ -117,9 +124,9 @@ Rules:
     return `${toolNameReadable} ${toolArgsReadable}`;
   }
 
-  _normalizeEndpoint()
+  _normalizeEndpoint(endpoint = this.endpoint)
   {
-    return String(this.endpoint ?? '').trim().replace(/\/+$/, '');
+    return String(endpoint ?? '').trim().replace(/\/+$/, '');
   }
 
   _normalizeDiagramType(diagramType)
@@ -153,12 +160,18 @@ Rules:
 
   async _render({ diagramType, outputFormat, source })
   {
-    const base = this._normalizeEndpoint();
+    const config = this.#settings ? await this.#settings : { url: this.endpoint, apiKey: this.#apiKey };
+    const base = this._normalizeEndpoint(this.#settings ? config.url || 'https://kroki.io' : config.url);
+    const apiKey = config.apiKey?.trim();
     const type = this._normalizeDiagramType(diagramType);
     const fmt = this._normalizeOutputFormat(outputFormat);
     const src = this._normalizeSource(source);
 
     const url = `${base}/${encodeURIComponent(type)}/${encodeURIComponent(fmt)}`;
+    if (apiKey && new URL(url).hostname === 'kroki.io')
+    {
+      throw new Error('A Kroki bearer token requires the URL of an authenticated proxy.');
+    }
 
     console.log('[KrokiDiagramSkill._render] url =', url);
     console.log('[KrokiDiagramSkill._render] request =', {
@@ -170,7 +183,7 @@ Rules:
 
     const response = await fetch(url, {
       method: 'POST',
-      redirect: 'follow',
+      redirect: apiKey ? 'error' : 'follow',
       headers: {
         'User-Agent': this.userAgent,
         'Accept': '*/*',
@@ -178,6 +191,7 @@ Rules:
         'Cache-Control': 'no-cache',
         'Pragma': 'no-cache',
         'Content-Type': 'text/plain; charset=utf-8',
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       },
       body: src,
     });
@@ -209,6 +223,7 @@ Rules:
     }
 
     return {
+      endpoint: base,
       url: response.url,
       status: response.status,
       contentType: response.headers.get('content-type') ?? this._mimeTypeFor(fmt),
@@ -268,7 +283,7 @@ Rules:
     }
 
     return {
-      endpoint: this._normalizeEndpoint(),
+      endpoint: result.endpoint,
       diagramType: this._normalizeDiagramType(diagramType),
       outputFormat: fmt,
       outputTempFileName,

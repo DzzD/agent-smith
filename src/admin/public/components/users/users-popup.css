@@ -1,0 +1,13 @@
+[data-appcore-class~="components.users.users-popup"]
+{
+    width: min(1100px, calc(100vw - 32px));
+    height: min(760px, 92dvh);
+    max-height: 92dvh;
+}
+
+[data-appcore-class~="components.users.users-popup"] > .account-manager
+{
+    padding: 0;
+    min-height: 0;
+    overflow: hidden;
+}

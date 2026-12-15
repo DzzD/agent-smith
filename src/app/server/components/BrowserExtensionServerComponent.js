@@ -5,11 +5,13 @@ export class BrowserExtensionServerComponent extends ServerComponent
   path = '/browser-extension';
   permission = 'browser-extension:use';
   #client;
+  #isEnabled;
 
-  constructor(client)
+  constructor(client, isEnabled)
   {
     super();
     this.#client = client;
+    this.#isEnabled = isEnabled;
   }
 
   acceptsOrigin(origin)
@@ -19,6 +21,7 @@ export class BrowserExtensionServerComponent extends ServerComponent
 
   async handle(request, response, account)
   {
+    if (this.#isEnabled && !await this.#isEnabled()) return response.status(404).end();
     try
     {
       await this.#client.handle(request, response, account);

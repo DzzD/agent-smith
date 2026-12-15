@@ -14,7 +14,7 @@ import { DbManager } from '../DbManager.js';
 
 export class AgentAccount extends CoreAgentAccount
 {
-  static permissionNames = Object.freeze(['browser-extension:use', 'statistics:read']);
+  static permissionNames = Object.freeze(['browser-extension:use', 'statistics:read', 'agent-admin:read', 'agent-admin:write']);
   static #permissionSet = new Set(AgentAccount.permissionNames);
 
   static isValidLogin(login)
@@ -76,6 +76,20 @@ export class AgentAccount extends CoreAgentAccount
     account.tokenHash = tokenHash;
     account.fullName = fullName;
     return await account.save();
+  }
+
+  async addConsoleAccount(agentUuid, login, tokenHash)
+  {
+    await this.executeStatement(`WITH account AS (
+        INSERT INTO public.agent_account (agent_uuid, login, token_hash, full_name)
+        VALUES ($1, $2, $3, 'Agent Smith back office')
+        ON CONFLICT (agent_uuid, login) DO NOTHING
+        RETURNING uuid
+      )
+      INSERT INTO public.agent_account_permission (agent_account_uuid, permission)
+      SELECT uuid, permission FROM account
+      CROSS JOIN (VALUES ('agent-admin:read'), ('agent-admin:write')) AS granted(permission)`,
+    [agentUuid, login, tokenHash]);
   }
 
   static async updateFullName(agentUid, login, fullName)

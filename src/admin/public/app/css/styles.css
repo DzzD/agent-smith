@@ -1,0 +1,9 @@
+@import url("../../core/css/core-styles.css");
+
+[data-appcore-class~="components.config-grid.config-grid-component"] button[data-reset]
+{
+    flex: 0 0 auto;
+    width: 2.25rem;
+    min-width: 0;
+    padding: 0;
+}

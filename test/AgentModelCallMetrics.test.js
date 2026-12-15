@@ -85,7 +85,10 @@ test('exposes runtime state from the previous successful model call in the same 
   const skillsPrompt = '<skills>Test capability</skills>';
   t.mock.method(agent, 'buildSkillsPrompt', () => skillsPrompt);
   t.mock.method(agent, 'buildInputStreamPrompt', () => '');
-  t.mock.method(agent, 'buildStreamEventsPrompt', async () => [{ role: 'user', content: 'What model are you using?' }]);
+  t.mock.method(agent, 'buildStreamEventsPrompt', async () => [
+    { role: 'user', content: 'What model are you using?' },
+    { role: 'system', content: '<protocol_error>Use a tool.</protocol_error>' },
+  ]);
   t.mock.method(agent.triggerManager, 'listActiveForStream', async () => []);
   const log = t.mock.method(console, 'log', () => {});
   agent.openAIClient = agent.createOpenAIClient();
@@ -116,7 +119,7 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(doneLog, /promptTokens=2000 \| cachedTokens=1500 \| promptCache=75\.0% \| outputTokens=80/);
   const [firstRequest] = generate.mock.calls[0].arguments;
   assert.match(firstRequest.instructions, /The <runtime_state> block uses the user role\. Other volatile blocks use the system role\./);
-  assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'user']);
+  assert.deepEqual(firstRequest.input.map(({ role }) => role), ['user', 'system', 'system', 'system', 'system', 'user']);
   assert.ok(firstRequest.input.at(-1).content.includes(`<requested_model>${agent.openAIModel}</requested_model>`));
   assert.ok(firstRequest.input.at(-1).content.includes('<memory_embedding_model>embeddings&lt;&amp;&gt;</memory_embedding_model>'));
   assert.match(firstRequest.input.at(-1).content, /<context_limit tokens="20000" source="configured" compaction_threshold_tokens="19000"/);

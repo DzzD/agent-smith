@@ -92,7 +92,8 @@ export class BrowserExtensionClient
     const { pathname, searchParams } = new URL(url, 'http://localhost');
     if (method === 'GET' && pathname === '/requests')
     {
-      return this.#json(response, 200, { agentName: this.#integration.agentName });
+      const { getAgentName, agentName } = this.#integration;
+      return this.#json(response, 200, { agentName: getAgentName ? await getAgentName() : agentName });
     }
     if (method === 'GET' && pathname === '/requests/activity')
     {

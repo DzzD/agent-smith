@@ -15,12 +15,13 @@
   },
   "scripts": {
     "core:generate": "app-core --project agent --target src --back",
-    "db:up": "docker compose --env-file examples/.env -f database/compose.yml up -d",
-    "db:down": "docker compose --env-file examples/.env -f database/compose.yml down",
-    "db:update": "node --env-file-if-exists=examples/.env database/updateDb.js",
-    "db:models": "node --env-file=examples/.env scripts/generate-models.js",
+    "db:up": "docker compose --env-file .env -f database/compose.yml up -d",
+    "db:down": "docker compose --env-file .env -f database/compose.yml down",
+    "db:update": "node --env-file-if-exists=.env database/updateDb.js",
+    "db:models": "node --env-file=.env scripts/generate-models.js",
     "cli": "node cli/agent-smith.js",
     "start": "node examples/AgentSmith/index.js",
+    "start:admin": "node --env-file-if-exists=.env src/admin/index.js",
     "test": "node --test test/*.test.js",
     "start:example": "node examples/AgentSmith/index.js",
     "start:example:smith": "node examples/AgentSmith/index.js"
@@ -41,6 +42,7 @@
     "officeparser": "^7.2.3",
     "pg": "^8.16.3",
     "rrule": "^2.8.1",
+    "sharp": "^0.35.6",
     "undici": "^7.27.1",
     "yaml": "^2.8.3"
   }

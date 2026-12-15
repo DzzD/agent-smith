@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AppCoreJS Framework
  * GENERATED PROJECT CORE MODEL
  * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
@@ -10,6 +10,7 @@
 
 import { DbObject } from '../../../app/db/DbObject.js';
 import { AgentStream } from '../../../app/db/models/AgentStream.js';
+import { AgentAccount } from '../../../app/db/models/AgentAccount.js';
 
 export class CoreAgentStreamBrowserExtensionUser extends DbObject
 {
@@ -17,10 +18,16 @@ export class CoreAgentStreamBrowserExtensionUser extends DbObject
     _agentAccountUuid;
     _agentUuid;
     _title;
+    _createdAt;
+    _updatedAt;
+    _uuid;
     __streamUuid;
     __agentAccountUuid;
     __agentUuid;
     __title;
+    __createdAt;
+    __updatedAt;
+    __uuid;
 
 
     constructor(connectionUid = null)
@@ -35,42 +42,72 @@ export class CoreAgentStreamBrowserExtensionUser extends DbObject
         {
            stream_uuid:
                 {
-                    columnName: 'stream_uuid',
-                    attributeName: '_streamUuid',
+                    columnName: "stream_uuid",
+                    attributeName: "_streamUuid",
                     isPrimaryKey: true,
-                    dataType: 'uuid',
+                    dataType: "uuid",
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: 'public.stream.agent_uuid'
+                    foreignKey: "public.stream.agent_uuid"
                 },
            agent_account_uuid:
                 {
-                    columnName: 'agent_account_uuid',
-                    attributeName: '_agentAccountUuid',
+                    columnName: "agent_account_uuid",
+                    attributeName: "_agentAccountUuid",
                     isPrimaryKey: false,
-                    dataType: 'uuid',
+                    dataType: "uuid",
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: 'public.agent_account.agent_uuid'
+                    foreignKey: "public.agent_account.agent_uuid"
                 },
            agent_uuid:
                 {
-                    columnName: 'agent_uuid',
-                    attributeName: '_agentUuid',
+                    columnName: "agent_uuid",
+                    attributeName: "_agentUuid",
                     isPrimaryKey: false,
-                    dataType: 'uuid',
+                    dataType: "uuid",
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: 'public.agent_account.agent_uuid'
+                    foreignKey: "public.stream.agent_uuid"
                 },
            title:
                 {
-                    columnName: 'title',
-                    attributeName: '_title',
+                    columnName: "title",
+                    attributeName: "_title",
                     isPrimaryKey: false,
-                    dataType: 'text',
+                    dataType: "text",
                     isNullable: true,
                     defaultValue: null,
+                    foreignKey: null
+                },
+           created_at:
+                {
+                    columnName: "created_at",
+                    attributeName: "_createdAt",
+                    isPrimaryKey: false,
+                    dataType: "timestamp with time zone",
+                    isNullable: false,
+                    defaultValue: "now()",
+                    foreignKey: null
+                },
+           updated_at:
+                {
+                    columnName: "updated_at",
+                    attributeName: "_updatedAt",
+                    isPrimaryKey: false,
+                    dataType: "timestamp with time zone",
+                    isNullable: false,
+                    defaultValue: "now()",
+                    foreignKey: null
+                },
+           uuid:
+                {
+                    columnName: "uuid",
+                    attributeName: "_uuid",
+                    isPrimaryKey: false,
+                    dataType: "uuid",
+                    isNullable: false,
+                    defaultValue: "gen_random_uuid()",
                     foreignKey: null
                 }
         };
@@ -90,6 +127,16 @@ export class CoreAgentStreamBrowserExtensionUser extends DbObject
 
         this._title = null;
         this.__title = null;
+
+        this._createdAt = null;
+        this.__createdAt = null;
+
+        this._updatedAt = null;
+        this.__updatedAt = null;
+
+        this._uuid = null;
+        this.__uuid = null;
+
     }
 
     get streamUuid()
@@ -112,16 +159,6 @@ export class CoreAgentStreamBrowserExtensionUser extends DbObject
         this._agentAccountUuid = agentAccountUuid;
     }
 
-    get browserExtensionUserUuid()
-    {
-        return this._agentAccountUuid;
-    }
-
-    set browserExtensionUserUuid(browserExtensionUserUuid)
-    {
-        this._agentAccountUuid = browserExtensionUserUuid;
-    }
-
     get agentUuid()
     {
         return this._agentUuid;
@@ -142,42 +179,70 @@ export class CoreAgentStreamBrowserExtensionUser extends DbObject
         this._title = title;
     }
 
-    async getAgentAccount()
+    get createdAt()
     {
-        const { AgentAccount } = await import('../../../app/db/models/AgentAccount.js');
-        const account = new AgentAccount(this._connectionUid);
-        const found = await account.search('"uuid" = $1', [this.agentAccountUuid]);
-
-        if (!found)
-        {
-            return null;
-        }
-
-        await account.next();
-        return account;
+        return this._createdAt;
     }
 
-    async getAgentBrowserExtensionUser()
+    set createdAt(createdAt)
     {
-        return await this.getAgentAccount();
+        this._createdAt = createdAt;
     }
 
-    async getAgentBrowserExtensionUser2()
+    get updatedAt()
     {
-        return await this.getAgentAccount();
+        return this._updatedAt;
+    }
+
+    set updatedAt(updatedAt)
+    {
+        this._updatedAt = updatedAt;
+    }
+
+    get uuid()
+    {
+        return this._uuid;
+    }
+
+    set uuid(uuid)
+    {
+        this._uuid = uuid;
     }
 
     async getAgentStream()
     {
         const stream = new AgentStream(this._connectionUid);
-        const found = await stream.search('"uuid" = $1', [this.streamUuid]);
-
-        if (!found)
+        const found = await stream.search('"agent_uuid" = $1', [this.agentUuid]);
+        if(!found)
         {
             return null;
         }
-
         await stream.next();
         return stream;
     }
+
+    async getAgentStream2()
+    {
+        const stream = new AgentStream(this._connectionUid);
+        const found = await stream.search('"agent_uuid" = $1', [this.streamUuid]);
+        if(!found)
+        {
+            return null;
+        }
+        await stream.next();
+        return stream;
+    }
+
+    async getAgentAccount()
+    {
+        const agentAccount = new AgentAccount(this._connectionUid);
+        const found = await agentAccount.search('"agent_uuid" = $1', [this.agentAccountUuid]);
+        if(!found)
+        {
+            return null;
+        }
+        await agentAccount.next();
+        return agentAccount;
+    }
+
 }

@@ -1,0 +1,17 @@
+<div aria-labelledby="profile-title">
+  <h2 data-zone="title" id="profile-title">Profile</h2>
+  <div class="window-body" data-zone="body">
+    <form class="account-form">
+      <label>Username<input name="login" autocomplete="username" readonly></label>
+      <label>Display name<input name="displayName" required maxlength="255"></label>
+      <label>Current password<input name="currentPassword" type="password" autocomplete="current-password" maxlength="512"></label>
+      <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512"></label>
+      <p class="muted">Leave both password fields blank to change only the display name.</p>
+      <p class="form-message" data-message role="alert"></p>
+      <div class="account-form-actions">
+        <button type="button" class="danger" data-logout><img class="button-icon" src="core/assets/icons/feather/log-out.svg" alt="">Sign out</button>
+        <button type="submit" class="primary"><img class="button-icon" src="core/assets/icons/feather/save.svg" alt="">Save</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,0 +1,129 @@
+[data-appcore-class~="components.config-grid.config-grid-component"]
+{
+    width: 100%;
+    min-width: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .grid-tools
+{
+    display: flex;
+    padding: 14px 16px;
+    gap: 20px;
+    justify-content: space-between;
+    align-items: end;
+    flex-wrap: wrap;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .grid-search
+{
+    min-width: min(100%, 260px);
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-name
+{
+    background: inherit;
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .config-groups
+{
+    display: grid;
+    gap: 24px;
+    margin-top: 20px;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .config-groups:empty
+{
+    margin-top: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-group
+{
+    min-width: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-group table
+{
+    table-layout: fixed;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-group-title
+{
+    color: var(--color-text);
+    margin: 0 0 8px;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-name-heading
+{
+    width: 44%;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] [data-override-heading]
+{
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-description
+{
+    font-size: .95rem;
+    font-weight: 650;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-key
+{
+    display: block;
+    margin-top: 3px;
+    font-size: .76rem;
+    font-weight: 400;
+    color: var(--color-secondary);
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-value
+{
+    display: inline-block;
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-value:empty
+{
+    display: none;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-form
+{
+    display: flex;
+    gap: 6px;
+    align-items: start;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-form > :is(input, [data-appcore-class~="app.js.select-component"])
+{
+    flex: 1;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-error
+{
+    margin: 5px 0 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] [data-remove]
+{
+    min-width: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] [data-remove] .button-icon
+{
+    margin: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-delete-confirmation
+{
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}

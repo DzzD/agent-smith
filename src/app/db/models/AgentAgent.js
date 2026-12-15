@@ -11,6 +11,19 @@ import { CoreAgentAgent } from '../../../core/db/models/CoreAgentAgent.js';
 
 export class AgentAgent extends CoreAgentAgent
 {
+	async findIdentity({ uid = null, uuid = null })
+	{
+		try
+		{
+			await this.search(uuid ? '"uuid" = $1' : '"uid" = $1', [uuid ?? uid], { limit: 1 });
+			return await this.next() ? { uuid: this.uuid, uid: this.uid, name: this.name } : null;
+		}
+		finally
+		{
+			if (this._searchConnector) this.close();
+		}
+	}
+
 	static async loadShortMemory(agentUuid)
 	{
 		const agent = new AgentAgent();

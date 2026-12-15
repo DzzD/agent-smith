@@ -1,0 +1,222 @@
+[data-appcore-class~="components.users.users-screen"]
+{
+    position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+}
+
+[data-appcore-class~="components.users.users-screen"].has-account-detail
+{
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-list,
+[data-appcore-class~="components.users.users-screen"] .account-detail
+{
+    min-width: 0;
+    min-height: 0;
+    padding: 24px;
+    overflow: auto;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-list
+{
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    overflow: hidden;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-list-content
+{
+    min-height: 0;
+    overflow: auto;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-list-footer
+{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-detail
+{
+    border-left: 1px solid var(--color-border);
+    background: #f7f9f6;
+}
+
+[data-appcore-class~="components.users.users-screen"] .workspace-header > h2,
+[data-appcore-class~="components.users.users-screen"] .account-detail > h2
+{
+    margin: 0;
+    padding: 0;
+    color: var(--color-text);
+    font-family: var(--font-family);
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: normal;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-filters
+{
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-results:not(:empty)
+{
+    border: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-row
+{
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 13px 14px;
+    border: 0;
+    text-align: left;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-row + .account-row
+{
+    border-top: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-row:hover,
+[data-appcore-class~="components.users.users-screen"] .account-row[aria-pressed="true"]
+{
+    background: #fff7ef;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-row[aria-pressed="true"]
+{
+    box-shadow: inset 3px 0 var(--admin-action);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-initials
+{
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    background: #e8eee9;
+    font-weight: 800;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-identity
+{
+    display: grid;
+    gap: 3px;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-identity > *
+{
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-identity small,
+[data-appcore-class~="components.users.users-screen"] .account-role,
+[data-appcore-class~="components.users.users-screen"] .account-status
+{
+    color: var(--color-secondary);
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-role,
+[data-appcore-class~="components.users.users-screen"] .account-status
+{
+    padding: 4px 7px;
+    background: #ecefed;
+    font-size: .75rem;
+    font-weight: 700;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-status.is-active
+{
+    background: #e4f4e7;
+    color: #26713a;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-form
+{
+    display: grid;
+    gap: 14px;
+    margin-top: 16px;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-form fieldset
+{
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-form-actions
+{
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.users.users-screen"] [data-delete-account]
+{
+    margin-inline-end: auto;
+}
+
+[data-appcore-class~="components.users.users-screen"] .account-delete-confirmation
+{
+    padding: 12px;
+    border: 1px solid var(--admin-red);
+    background: var(--color-surface);
+}
+
+@media (max-width: 900px)
+{
+    [data-appcore-class~="components.users.users-screen"].has-account-detail
+    {
+        grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr);
+    }
+
+    [data-appcore-class~="components.users.users-screen"] .account-filters
+    {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px)
+{
+    [data-appcore-class~="components.users.users-screen"].has-account-detail
+    {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    [data-appcore-class~="components.users.users-screen"] .account-row
+    {
+        grid-template-columns: 32px minmax(0, 1fr) auto;
+    }
+
+    [data-appcore-class~="components.users.users-screen"] .account-role
+    {
+        display: none;
+    }
+}

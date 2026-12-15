@@ -11,6 +11,34 @@ import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 import { TempFileManagerSkill } from '../src/skills/core/TempFileManagerSkill.js';
 import { PostgresTestDatabase } from './PostgresTestDatabase.js';
 
+test('semantic recall uses the current embedding endpoint, key and model', async t =>
+{
+  let configuration = { url: 'https://first.example.test', apiKey: 'first-key', model: 'first-model', minimumScore: 0.4 };
+  const skill = new MemorySkill({ settings: { then: resolve => resolve({ ...configuration }) } });
+  skill.agent = { eventManager: { agentUuid: 'test-agent' }, inlineToolMaxSize: 1000 };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    requests.push({ url: String(url), key: new Headers(options.headers).get('authorization'), model: JSON.parse(options.body).model });
+    return Response.json({ data: [{ embedding: [1, 0] }] });
+  });
+  const searches = [];
+  t.mock.method(AgentMemory, 'searchMemories', async function* (options)
+  {
+    searches.push(options);
+  });
+  await skill.memory_remember({ query: 'First' });
+  configuration = { url: 'https://second.example.test', apiKey: 'second-key', model: 'second-model', minimumScore: 0.6 };
+  await skill.memory_remember({ query: 'Second' });
+  assert.deepEqual(requests.map(({ url, key, model }) => [new URL(url).hostname, key, model]), [
+    ['first.example.test', 'Bearer first-key', 'first-model'],
+    ['second.example.test', 'Bearer second-key', 'second-model'],
+  ]);
+  assert.deepEqual(searches.map(({ embeddingModel, minimumScore }) => [embeddingModel, minimumScore]), [
+    ['first-model', 0.4], ['second-model', 0.6],
+  ]);
+});
+
 test('consolidation rejects stale originals and preserves attachments atomically', { timeout: 15000 }, async (t) =>
 {
   const database = await PostgresTestDatabase.create(t);

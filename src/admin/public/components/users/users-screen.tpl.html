@@ -1,0 +1,52 @@
+<section>
+  <section class="account-list" aria-label="User accounts">
+    <header class="workspace-header"><h2>Users</h2></header>
+    <form class="account-filters" data-filters>
+      <label>Name<input name="displayName" type="search"></label>
+      <label>Username<input name="login" type="search"></label>
+      <label>Role<span data-filter-role></span></label>
+      <label>Status<span data-filter-status></span></label>
+    </form>
+    <div class="account-list-content">
+      <p class="form-message" data-message role="status"></p>
+      <div class="account-results" data-users></div>
+      <p class="empty-state" data-empty hidden>No accounts found.</p>
+    </div>
+    <footer class="account-list-footer">
+      <span class="muted" data-results-count aria-live="polite"></span>
+      <button type="button" class="primary" data-add><img class="button-icon" src="core/assets/icons/feather/user-plus.svg" alt="">Add</button>
+    </footer>
+  </section>
+  <section class="account-detail" data-account-detail hidden>
+    <h2 data-account-title>Account details</h2>
+    <form class="account-form" data-account-form>
+      <fieldset data-account-fields>
+        <label>Username<input name="login" required maxlength="100"></label>
+        <label>Display name<input name="displayName" required maxlength="255"></label>
+        <label data-password-field>Password<input name="password" type="password" minlength="12" maxlength="512" autocomplete="new-password"></label>
+        <label>Role<span data-account-role></span></label>
+        <label>Status<span data-account-status></span></label>
+      </fieldset>
+      <p class="form-message" data-account-error role="alert"></p>
+      <div class="account-form-actions">
+        <button type="button" class="danger" data-delete-account hidden><img class="button-icon" src="core/assets/icons/feather/trash-2.svg" alt="">Delete</button>
+        <button type="submit" class="primary" data-save-account><img class="button-icon" src="core/assets/icons/feather/save.svg" alt="">Save</button>
+      </div>
+      <div class="account-delete-confirmation" data-delete-confirmation hidden>
+        <p>Delete the account <strong data-delete-name></strong>?</p>
+        <div class="account-form-actions">
+          <button type="button" class="secondary" data-cancel-delete>Cancel</button>
+          <button type="button" class="danger" data-confirm-delete>Delete account</button>
+        </div>
+      </div>
+    </form>
+  </section>
+  <template data-user-row>
+    <button type="button" class="account-row">
+      <span class="account-initials" aria-hidden="true" data-initials></span>
+      <span class="account-identity"><strong data-name></strong><small data-login></small></span>
+      <span class="account-role" data-role></span>
+      <span class="account-status" data-status></span>
+    </button>
+  </template>
+</section>

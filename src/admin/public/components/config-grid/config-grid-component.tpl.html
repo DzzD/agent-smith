@@ -1,0 +1,45 @@
+<div>
+  <div class="panel grid-tools">
+    <label class="grid-search">Search<input type="search" placeholder="Key or description" data-search></label>
+    <label class="check-label" data-overrides-label hidden><input type="checkbox" data-overrides> Overrides only</label>
+  </div>
+  <div class="config-groups" data-config-groups></div>
+  <p class="empty-state" data-empty hidden>No settings to display.</p>
+  <template data-group-template>
+    <section class="setting-group">
+      <h2 class="setting-group-title"></h2>
+      <div class="panel table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" class="setting-name-heading">Setting</th>
+              <th scope="col">Global</th>
+              <th scope="col" data-override-heading hidden></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </template>
+  <template data-row-template>
+    <tr>
+      <th scope="row" class="setting-name"><div class="setting-description" data-description></div><code class="setting-key" data-key></code></th>
+      <td data-global-cell><code class="setting-value"></code></td>
+      <td data-override-cell><code class="setting-value"></code></td>
+    </tr>
+  </template>
+  <template data-value-editor>
+    <form class="setting-value-form" data-value-form>
+      <button type="submit" hidden>Save</button>
+      <button type="button" data-reset hidden></button>
+      <button type="button" class="danger" data-remove hidden><img class="button-icon" src="core/assets/icons/feather/trash-2.svg" alt=""></button>
+    </form>
+    <div class="setting-delete-confirmation" data-delete-confirmation hidden>
+      <span data-delete-message></span>
+      <button type="button" class="secondary" data-cancel-delete>Cancel</button>
+      <button type="button" class="danger" data-confirm-delete>Delete</button>
+    </div>
+    <p class="form-message setting-value-error" data-error role="alert"></p>
+  </template>
+</div>

@@ -350,6 +350,18 @@ export class MatrixSkill extends AgentSkill
       .replaceAll('&amp;', '&');
   }
 
+  isInitialized()
+  {
+    return !this.matrixClient.settings || Boolean(this.matrixClient.client);
+  }
+
+  async execute(name, args, context)
+  {
+    await this.matrixClient.refreshSettings?.();
+    if (this.matrixClient.settings && !this.matrixClient.client) throw new Error('Matrix is not configured.');
+    return await super.execute(name, args, context);
+  }
+
   async matrix_list_streams()
   {
     return { streams: await this.matrixClient.listStreams() };

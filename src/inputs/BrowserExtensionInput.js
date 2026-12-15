@@ -7,23 +7,65 @@ import { BrowserExtensionServerComponent } from '../app/server/components/Browse
 export class BrowserExtensionInput extends AgentInput
 {
   #client;
+  #settings;
+  #enabled = false;
+  #running = false;
+  #timer;
 
-  constructor(options)
+  constructor(options = {})
   {
     super({ source: 'browser_extension' });
     this.#client = new BrowserExtensionClient(options);
+    this.#settings = options.settings;
   }
 
   createHttpService()
   {
-    return new BrowserExtensionServerComponent(this.#client);
+    return new BrowserExtensionServerComponent(this.#client, this.#settings ? () => this.refreshSettings() : undefined);
   }
 
   async start()
   {
+    if (!this.#settings) return this.#activate();
+    this.#running = true;
+    await this.refreshSettings();
+    this.#timer = setInterval(() => this.refreshSettings().catch(error =>
+      console.warn('[BrowserExtensionInput] Configuration refresh failed:', error.message)), 5000);
+    this.#timer.unref();
+  }
+
+  async stop()
+  {
+    this.#running = false;
+    clearInterval(this.#timer);
+    this.#timer = null;
+    this.#enabled = false;
+    this.#client.stop();
+  }
+
+  isAvailable()
+  {
+    return !this.#settings || this.#enabled;
+  }
+
+  async refreshSettings()
+  {
+    const enabled = await this.#settings.browserExtensionEnabled === true;
+    if (!this.#running) return false;
+    if (enabled === this.#enabled) return enabled;
+    if (enabled) this.#activate();
+    else this.#client.stop();
+    this.#enabled = enabled;
+    return enabled;
+  }
+
+  #activate()
+  {
+    const agent = this.agent;
     this.#client.start({
       agentUid: this.agent.agentUid,
-      agentName: this.agent.name,
+      get agentName() { return agent.name; },
+      getAgentName: this.#settings ? async () => await this.#settings.agentName || agent.defaultName : undefined,
       publishMessage: (message) => this.#publishMessage(message),
       notifyInput: (streamId) => this.agent.onInput({ agentInput: this, streamId }),
       finishStream: (streamId) => this.removeStream(streamId),

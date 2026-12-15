@@ -108,7 +108,9 @@ export class AgentEventManager
       };
     }
 
-    const eventMaxSize = this.agent.eventMaxSize;
+    const eventMaxSize = this.agent.settings?.readEventLimit
+      ? await this.agent.settings.readEventLimit()
+      : this.agent.eventMaxSize;
 
     // Keep definitions inline so compression can deactivate a skill by removing its load result.
     const isSkillDefinition = pushedEvent.type === 'tool_result' && pushedEvent.data?.name?.split('.').at(-1) === 'agent_skill_load'
@@ -449,6 +451,7 @@ export class AgentEventManager
 
   buildEventsPrompt(allEvents)
   {
+    const { inputMessageRole = 'user', protocolErrorMessageRole = 'user' } = this.agent;
     const messages = [];
     const toolResultsByCallId = this.#buildToolResultEventMap(allEvents);
     const consumedToolResultEvents = new Set();
@@ -584,7 +587,7 @@ export class AgentEventManager
         contentParts.push(`</message>`);
 
         messages.push({
-          role: 'user',
+          role: inputMessageRole,
           // name: senderName,
           content: contentParts.join('\n'),
         });
@@ -614,7 +617,7 @@ export class AgentEventManager
         );
 
         messages.push({
-          role: 'user',
+          role: inputMessageRole,
           // name: senderName,
           content: contentParts.join('\n'),
         });
@@ -636,7 +639,7 @@ export class AgentEventManager
           : '[unknown]';
 
         messages.push({
-          role: 'user',
+          role: inputMessageRole,
           content: `<message type="reaction" channel="${AgentUtils.escapeXmlAttribute(channel)}" streamId="${AgentUtils.escapeXmlAttribute(streamId)}" messageId="${AgentUtils.escapeXmlAttribute(messageId)}" senderId="${AgentUtils.escapeXmlAttribute(event.senderId || 'unknown')}" senderName="${AgentUtils.escapeXmlAttribute(senderName)}" timestamp="${AgentUtils.escapeXmlAttribute(timestamp)}" parentMessageId="${AgentUtils.escapeXmlAttribute(parentMessageId)}"><![CDATA[${AgentUtils.escapeCdata(reactionKey)}]]></message>`,
         });
 
@@ -677,7 +680,7 @@ export class AgentEventManager
         ].filter(Boolean).join('\n\n');
 
         messages.push({
-          role: 'user',
+          role: protocolErrorMessageRole,
           content: protocolErrorText
             ? `<protocol_error reason="${reason}">\n${AgentUtils.escapeXmlText(protocolErrorText)}\n</protocol_error>`
             : `<protocol_error reason="${reason}"></protocol_error>`,

@@ -1,12 +1,56 @@
 # Agent Smith
 
+## Console d’administration et configuration PostgreSQL
+
+Copie `.env.example` dans `.env` à la racine du dépôt et renseigne les paramètres PostgreSQL. Lance `npm run db:update` pour créer `global_config`, `agent_config`, `admin_user` et `admin_session`. Les quatre tables contiennent `created_at` et `inserted_at`.
+
+Pour un agent déjà enregistré, importe une fois les réglages existants avant de le redémarrer :
+
+```sh
+npm run cli -- agent import-config --uid smith
+npm run cli -- admin add-user --login admin
+npm run start:admin
+```
+
+La migration 028 inscrit les paramètres connus et leurs valeurs par défaut dans la configuration globale. Pour reprendre les valeurs d’un ancien `.env` en global, indique son chemin lors du premier passage de cette migration.
+
+```sh
+AGENT_CONFIG_IMPORT_FILE=chemin/vers/ancien.env npm run db:update
+```
+
+Les valeurs globales déjà renseignées et les surcharges par agent sont conservées. Les réglages sans valeur par défaut restent vides si aucune valeur n’est fournie.
+
+La commande `admin add-user` lit le mot de passe sur l’entrée standard. Saisis une ligne suivie d’une pression sur Entrée ou transmets-la via un pipe. L’import conserve les réglages déjà enregistrés et reprend `examples/.env` puis `examples/AgentSmith/.env`. Utilise `--file` pour importer depuis un autre fichier. Lors d’une première installation, crée d’abord l’agent avec `npm run cli -- agent add --uid smith --name "Agent Smith"`.
+
+Ouvre `http://127.0.0.1:31750/admin/` ou adapte l’adresse à `AGENT_ADMIN_HTTP_HOST` et `AGENT_ADMIN_HTTP_PORT` dans le `.env` racine. La console liste les agents de la base configurée. Les administrateurs peuvent écrire dans la configuration et gérer les comptes. Les autres comptes ont un accès en lecture, avec les secrets masqués. Les comptes de la console ont leurs propres sessions, valables 30 jours.
+
+Après l’import, le `.env` de l’exemple sert au démarrage (identité et adresse HTTP). Les clés historiques sont reprises en base. Une valeur d’agent prime sur la valeur globale, y compris `false`, `0` et `""`. Les getters asynchrones d’`AgentConfig` lisent PostgreSQL à la volée. Dans l’exemple, les modifications de l’URL, de la clé, du modèle et du streaming du LLM sont prises en compte au prochain appel. Les réglages utilisés pour initialiser les skills et les connexions sont lus au démarrage.
+
+Sans surcharge par agent, une valeur globale absente, `null` ou `""` laisse l’environnement de l’agent s’appliquer. Les valeurs globales `false` et `0` restent prioritaires.
+
 ## Delegated task progress
 
 In WebChat, `create_task` updates its existing row in the parent chat: it shows the child’s current action or a count of parallel actions. With no active action, only the task name is shown. Actions use tool names, not arguments or results. The browser extension keeps its existing progress display.
 
 ## Agent HTTP services
 
-The agent owns one AppCore HTTP server and opens no port unless a service is registered. Configure `AGENT_HTTP_HOST` and `AGENT_HTTP_PORT` in the example (defaults: `127.0.0.1:31749`). Set `SMITH_BROWSER_EXTENSION_ENABLED=true` to expose `/browser-extension/requests/...`. The old `/requests/...` path and shared extension token are no longer supported. Update the agent and browser extension together.
+Run `npm run db:update` on the back-office database and on each agent database before connecting agents. Enable `AGENT_ADMIN_API_ENABLED` in the agent's **Agent : API** configuration. Changes take effect without restarting the agent. If the agent has no HTTP listener running, it checks for activation every five seconds. The agent's `.env` supplies the fallback value.
+
+Before deploying schema 46, back up each Agent Smith database and run `npm run db:update` before restarting the agents and the back office. Migration 042 preserves existing avatars as `avatar` entries in `agent_image`. New avatar uploads are saved as square 512 × 512 PNG images. Migrations 043 and 044 standardize application tables on `created_at` and `updated_at`, preserving existing creation dates. Migration 045 moves the sidebar order to `display_order` on `agent` and, for remote-only entries, on `admin_agent_connection`. Migration 046 adds generated UUIDs where an application table has no UUID identifier, without changing existing primary keys or rebuilding tables.
+
+For an agent that shares the back-office database, set `AGENT_API_PUBLIC_URL` in the agent's database configuration. Set `AGENT_ADMIN_CONNECTION_SECRET` to a persistent 64-character hexadecimal secret in the back-office `.env`. Click the disconnected icon next to the agent in the sidebar. The first connection creates its `smith-admin-console` account. Later connections use the same credentials.
+
+For a remote agent, create an agent account and enter the token printed by the first command in **Connect agent**, together with the agent's HTTP URL and account login.
+
+```sh
+npm run cli -- account add --agent smith --login backoffice
+npm run cli -- account grant --agent smith --login backoffice --permission agent-admin:read
+npm run cli -- account grant --agent smith --login backoffice --permission agent-admin:write
+```
+
+The write permission is needed to change the avatar. The back office recognizes agents by the UUID returned by their API. The Configuration screen reads and writes the back-office database and is only available for agents registered in that database. It works even when the agent is offline. The Information screen and avatar thumbnails use only the agent API and require it to be reachable. The back office stores manually configured connections in `admin_agent_connection`, including remote agents that have no local `agent` row. The connection token is stored server-side and excluded from catalog responses.
+
+The agent opens one AppCore HTTP server when an HTTP component or service is registered. Set `AGENT_API_HOST`, `AGENT_API_PORT` and `AGENT_API_PUBLIC_URL` in the agent's **Agent : API** configuration. The agent falls back to its `.env` and listens on `127.0.0.1:31749` by default. Restart the agent after changing the listen address or port. The public URL is optional and is returned by `/agent-admin/information`. Set `AGENT_BROWSER_EXTENSION_ENABLED` to `true` in the agent's database configuration to expose `/browser-extension/requests/...`. Update the agent and browser extension together.
 
 Agent accounts are scoped to one agent. A new account has no permissions. The CLI prints a token when a named account is created or its token is rotated; store it securely. The database keeps only its hash.
 
@@ -18,7 +62,7 @@ npm run cli -- account list --agent smith
 
 When upgrading from schema 18, back up the database and run `npm run db:update` before starting the new agent. The migration preserves named accounts, tokens and chat ownership, and grants only `browser-extension:use` to existing accounts. Profiles that used the old shared token need a named account. That permission does not give access to another account's conversations.
 
-Additional services can be registered on the same server. The planned `/statistics` API will use `statistics:read`; it does not exist yet. There is no generated dashboard or administration server in this change.
+Additional services can be registered on the same server. The planned `/statistics` API will use `statistics:read`; it does not exist yet.
 
 ## Browser DOM inspection
 
@@ -46,9 +90,9 @@ Each model request ends with a fresh `<current_datetime>` timestamp in the agent
 
 ## Agent size budgets
 
-Configure these options on `Agent`. In the Agent Smith example, use the matching environment variables:
+Configure these options on `Agent`. In the Agent Smith example, use the matching PostgreSQL configuration keys:
 
-| Option | Example environment variable | Default | Raw integer unit |
+| Option | Example configuration key | Default | Raw integer unit |
 | --- | --- | --- | --- |
 | `readingToolMaxSize` | `AGENT_READING_TOOL_MAX_SIZE` | `2%` | Characters in the formatted read result |
 | `inlineToolMaxSize` | `AGENT_INLINE_TOOL_MAX_SIZE` | `4%` | Characters before automatic temporary-file storage |
@@ -108,7 +152,7 @@ When validation identifies a bad parameter, the tool error names it and explains
 
 ## YouTube transcripts
 
-Set `SUPADATA_API_KEY` in the environment or the example's `examples/.env` to enable the on-demand `YoutubeSkill`. Leave it unset to disable the skill. For a custom agent, register `new YoutubeSkill({ apiKey })` with `{ loadOnDemand: true }`, and register `HttpSkill` and `TempFileManagerSkill`. `YoutubeSkill` uses the registered `HttpSkill` internally; it does not need to be loaded in the conversation.
+Set `SKILL_YOUTUBE_KEY` in the example agent's database configuration to enable the on-demand `YoutubeSkill`. For a custom agent, register `new YoutubeSkill({ apiKey })` with `{ loadOnDemand: true }`, and register `HttpSkill` and `TempFileManagerSkill`. `YoutubeSkill` uses the registered `HttpSkill` internally; it does not need to be loaded in the conversation.
 
 Load `YoutubeSkill` with `agent_skill_load`, then call `agent_skill_tool_call` with:
 

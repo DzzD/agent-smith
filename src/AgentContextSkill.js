@@ -11,12 +11,13 @@ export class AgentContextSkill extends AgentSkill
 {
   static #limitParameter = { type: ['integer', 'null'], description: 'Maximum results (1–50). Defaults to 10.', minimum: 1, maximum: 50 };
 
-  constructor({ url, apiKey, model } = {})
+  constructor({ url, apiKey, model, settings } = {})
   {
     super();
 
     this.description = 'Reads conversation history, searches persisted stream events, and explicitly copies files between agent streams.';
     this.embeddingModel = model;
+    this.settings = settings;
     this.embeddingClient = url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null;
     this.tools = [
       {
@@ -94,7 +95,7 @@ export class AgentContextSkill extends AgentSkill
             query: { type: 'string', description: 'Keywords or quoted phrases for lexical search; natural language for semantic search.' },
             mode: {
               type: 'string',
-              enum: this.embeddingClient ? ['lexical', 'semantic'] : ['lexical'],
+              enum: (this.settings || this.embeddingClient) ? ['lexical', 'semantic'] : ['lexical'],
               description: 'Lexical searches stored text without embeddings. Semantic searches indexed events by meaning.',
             },
             source: { type: ['string', 'null'], description: 'Source filter, or null to search all sources.' },
@@ -191,12 +192,13 @@ export class AgentContextSkill extends AgentSkill
       return { events: await this.agent.eventManager.searchEventsLexically(query, filters) };
     }
 
-    if (mode !== 'semantic' || !this.embeddingClient)
+    const { client, model } = await this.readEmbeddingSettings();
+    if (mode !== 'semantic' || !client)
     {
       throw new Error('Use lexical mode, or semantic mode with embeddings configured.');
     }
 
-    const response = await this.embeddingClient.createEmbeddings({ input: [query], model: this.embeddingModel });
+    const response = await client.createEmbeddings({ input: [query], model });
     const queryEmbedding = response.embeddings[0];
 
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length === 0 || !queryEmbedding.every(Number.isFinite))
@@ -204,8 +206,15 @@ export class AgentContextSkill extends AgentSkill
       throw new Error('Embedding API returned an invalid query vector.');
     }
 
-    const events = await this.agent.eventManager.searchEvents(queryEmbedding, this.embeddingModel, filters);
+    const events = await this.agent.eventManager.searchEvents(queryEmbedding, model, filters);
     return { events };
+  }
+
+  async readEmbeddingSettings()
+  {
+    if (!this.settings) return { client: this.embeddingClient, model: this.embeddingModel };
+    const { url, apiKey, model } = await this.settings;
+    return { client: url && apiKey && model ? new OpenAIEmbedding({ url, apiKey, model }) : null, model };
   }
 
   #getLimit(limit)

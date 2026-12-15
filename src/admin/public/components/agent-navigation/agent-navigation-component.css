@@ -1,0 +1,146 @@
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"]
+{
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-row
+{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px;
+    min-height: 52px;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] > [data-agents]
+{
+    min-height: 0;
+    overflow: auto;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] > [data-agents] > li + li
+{
+    border-top: 1px solid #344039;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .connect-agent
+{
+    flex-shrink: 0;
+    margin-top: 12px;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-order
+{
+    display: flex;
+    gap: 2px;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-order button
+{
+    display: grid;
+    place-items: center;
+    width: 28px;
+    min-width: 0;
+    height: 28px;
+    padding: 0;
+    border-color: #46534b;
+    background: transparent;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-order button:enabled:hover
+{
+    background: #27382e;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-order img
+{
+    width: 14px;
+    filter: brightness(0) invert(1);
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] ul
+{
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-identity > .agent-link
+{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    padding-right: 0;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-list-avatar
+{
+    flex: none;
+    width: 24px;
+    height: 24px;
+    object-fit: cover;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-name
+{
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] [data-connect-agent]
+{
+    display: grid;
+    place-items: center;
+    flex: none;
+    min-width: 24px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] [data-connect-agent][aria-disabled="true"]
+{
+    cursor: default;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-connection-icon
+{
+    background: #ff7e84;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-connection-icon[data-connected="true"]
+{
+    background: #62c983;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-link[aria-expanded="true"]
+{
+    color: #fff;
+    font-weight: 650;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .agent-submenu
+{
+    list-style: none;
+    margin: 0 0 6px 13px;
+    padding-left: 9px;
+    font-size: 16px;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .no-agents
+{
+    color: #aab5ae;
+    padding: 10px;
+}
+
+[data-appcore-class~="components.agent-navigation.agent-navigation-component"] .nav-link[aria-disabled="true"]
+{
+    color: #8d9991;
+    cursor: default;
+}

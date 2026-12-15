@@ -8,9 +8,10 @@ import { OpenAIEmbedding } from '../../net/client/openai/OpenAIEmbedding.js';
 
 export class OpenAiEmbeddingSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model })
+  constructor({ url, apiKey, model, settings })
   {
     super();
+    this.settings = settings;
 
     this.openAIClient = new OpenAIEmbedding({ url, apiKey, model });
     this.description = 'Creates vector embeddings from one or more text inputs using an OpenAI-compatible embedding model.';
@@ -83,7 +84,13 @@ export class OpenAiEmbeddingSkill extends AgentSkill
 
   async open_ai_create_embeddings(args)
   {
-    const response = await this.openAIClient.createEmbeddings({
+    let client = this.openAIClient;
+    if (this.settings)
+    {
+      const { url, apiKey, model } = await this.settings;
+      client = new OpenAIEmbedding({ url, apiKey, model });
+    }
+    const response = await client.createEmbeddings({
       input: args.input,
       model: args.model ?? undefined,
       dimensions: args.dimensions ?? undefined,

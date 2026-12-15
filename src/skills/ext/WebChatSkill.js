@@ -382,6 +382,18 @@ export class WebChatSkill extends AgentSkill
     // - Normal task processing status is already handled automatically by WebChatInput.
     // - Do not send redundant processing or idle statuses.
 
+  isInitialized()
+  {
+    return !this.webChatClient.settings || Boolean(this.webChatClient.authToken);
+  }
+
+  async execute(name, args, context)
+  {
+    await this.webChatClient.refreshSettings?.();
+    if (this.webChatClient.settings && !this.webChatClient.authToken) throw new Error('WebChat is not connected.');
+    return await super.execute(name, args, context);
+  }
+
   async webchat_list_streams()
   {
     return { streams: await this.webChatClient.listStreams() };

@@ -12,7 +12,7 @@ test('requests native captions and preserves the complete timestamped result and
     lang: 'en', availableLangs: ['en', 'de'],
   };
   const request = t.mock.method(globalThis, 'fetch', async () => Response.json(transcript));
-  const skill = new YoutubeSkill({ apiKey: 'test-key' });
+  const skill = new YoutubeSkill({ apiKey: 'test-key', url: 'https://youtube-api.example.invalid/v1/' });
   const httpSkill = new HttpSkill();
   skill.agent = { skills: new Map([[httpSkill.name, httpSkill]]) };
   const get = t.mock.method(httpSkill, 'get');
@@ -21,7 +21,7 @@ test('requests native captions and preserves the complete timestamped result and
   assert.equal(request.mock.callCount(), 1);
   const [url, options] = request.mock.calls[0].arguments;
   const endpoint = new URL(url);
-  assert.equal(endpoint.origin + endpoint.pathname, 'https://api.supadata.ai/v1/transcript');
+  assert.equal(endpoint.origin + endpoint.pathname, 'https://youtube-api.example.invalid/v1/transcript');
   assert.deepEqual(Object.fromEntries(endpoint.searchParams), {
     url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', mode: 'native', text: 'false', lang: 'fr',
   });

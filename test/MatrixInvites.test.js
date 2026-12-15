@@ -5,6 +5,7 @@ import { MatrixClient as MatrixSdkClient } from 'matrix-bot-sdk';
 import { MatrixInput } from '../src/inputs/MatrixInput.js';
 import { MatrixClient } from '../src/net/client/MatrixClient.js';
 import { MatrixSkill } from '../src/skills/ext/MatrixSkill.js';
+import { AgentImage } from '../src/app/db/models/AgentImage.js';
 
 for (const [label, options, shouldJoin] of [
   ['by default', {}, false],
@@ -83,6 +84,89 @@ test('Matrix routes its own messages when they return from the room', async () =
   input.pushEvent = async () => null;
   await input.onMessage({ sender, roomId, content: sent[0].payload, eventId: '$not-persisted' });
   assert.equal(wakes.length, 2);
+});
+
+test('Matrix reads updated credentials and reconnects only when the connection changes', async t =>
+{
+  let configuration = { url: 'https://matrix.example.test', accessToken: 'first-token', autoAcceptInvites: false };
+  const matrix = new MatrixClient({ settings: { then: resolve => resolve({ ...configuration }) } });
+  t.after(() => matrix.stop());
+  const connections = [];
+  matrix.createMatrixClient = token =>
+  {
+    const sdk = new EventEmitter();
+    sdk.setAccountData = async () => {};
+    sdk.getAccountData = async () => ({});
+    sdk.start = async () => {};
+    sdk.disconnect = async () => { sdk.stopped = true; };
+    connections.push({ token, sdk });
+    return sdk;
+  };
+  matrix.queryOwnDevice = async () => {};
+  const messages = [];
+  matrix.onMessage(message => messages.push(message));
+  await matrix.connect();
+
+  configuration.autoAcceptInvites = true;
+  await matrix.refreshSettings();
+  assert.equal(matrix.autoAcceptInvites, true);
+  assert.equal(connections.length, 1);
+
+  configuration.accessToken = 'second-token';
+  await Promise.all([matrix.refreshSettings(), matrix.refreshSettings()]);
+  assert.deepEqual(connections.map(({ token }) => token), ['first-token', 'second-token']);
+  assert.equal(connections[0].sdk.stopped, true);
+  const event = { type: 'm.room.message', content: { body: 'test' } };
+  connections[0].sdk.emit('room.event', '!old:example.test', event);
+  connections[1].sdk.emit('room.event', '!new:example.test', event);
+  assert.deepEqual(messages.map(({ roomId }) => roomId), ['!new:example.test']);
+
+  configuration = {};
+  await matrix.refreshSettings();
+  assert.equal(matrix.client, null);
+  assert.equal(connections[1].sdk.stopped, true);
+});
+
+test('Matrix synchronizes the stored agent avatar on connection and reconnect', async t =>
+{
+  let token = 'first-token';
+  let avatar = { content: Buffer.from('first image'), content_type: 'image/png' };
+  const find = t.mock.method(AgentImage.prototype, 'find', async () => avatar);
+  const matrixClient = new MatrixClient({ settings: { then: resolve => resolve({ url: 'https://example.test', accessToken: token }) } });
+  const input = new MatrixInput({ matrixClient });
+  input.agent = { eventManager: { agentUuid: 'agent-uuid' } };
+  t.after(() => input.stop());
+  matrixClient.queryOwnDevice = async () => {};
+  const updates = [];
+  matrixClient.createMatrixClient = credentials =>
+  {
+    const sdk = new EventEmitter();
+    sdk.setAccountData = async () => {};
+    sdk.getAccountData = async () => ({});
+    sdk.start = async () => {};
+    sdk.uploadContent = async (bytes, mimeType) =>
+    {
+      updates.push([credentials, bytes.toString(), mimeType]);
+      return `mxc://example.test/${credentials}`;
+    };
+    sdk.setAvatarUrl = async url => updates.push([credentials, url]);
+    return sdk;
+  };
+
+  await input.start();
+  await matrixClient.refreshSettings();
+  token = 'second-token';
+  avatar = { content: Buffer.from('second image'), content_type: 'image/jpeg' };
+  await matrixClient.refreshSettings();
+  token = 'third-token';
+  avatar = undefined;
+  await matrixClient.refreshSettings();
+
+  assert.deepEqual(find.mock.calls.map(({ arguments: args }) => args), Array.from({ length: 3 }, () => ['agent-uuid', 'avatar']));
+  assert.deepEqual(updates, [
+    ['first-token', 'first image', 'image/png'], ['first-token', 'mxc://example.test/first-token'],
+    ['second-token', 'second image', 'image/jpeg'], ['second-token', 'mxc://example.test/second-token'],
+  ]);
 });
 
 for (const hideProfile of [false, true])

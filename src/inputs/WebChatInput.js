@@ -31,6 +31,16 @@ export class WebChatInput extends AgentInput
     await this.webChatClient.start();
   }
 
+  async stop()
+  {
+    await this.webChatClient.stop();
+  }
+
+  isAvailable()
+  {
+    return !this.webChatClient.settings || Boolean(this.webChatClient.authToken);
+  }
+
   async getStreamUsers(streamId)
   {
     const users = await this.webChatClient.listStreamUsers(streamId);

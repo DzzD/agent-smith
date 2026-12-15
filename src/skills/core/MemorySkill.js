@@ -10,18 +10,19 @@ import { OpenAIEmbedding } from '../../net/client/openai/OpenAIEmbedding.js';
 
 export class MemorySkill extends AgentSkill
 {
-  constructor({ url, apiKey, model, minimumScore = 0.45 })
+  constructor({ url, apiKey, model, minimumScore = 0.45, settings })
   {
     super();
 
-    if (!model)
+    if (!settings && !model)
     {
       throw new Error('MemorySkill requires an embedding model.');
     }
 
     this.embeddingModel = model;
     this.minimumScore = minimumScore;
-    this.openAIClient = new OpenAIEmbedding({ url, apiKey, model });
+    this.settings = settings;
+    this.openAIClient = settings ? null : new OpenAIEmbedding({ url, apiKey, model });
     this.description = 'Stores and retrieves durable semantic memories shared across all streams of the current agent.';
 
     this.tools = [
@@ -210,8 +211,9 @@ export class MemorySkill extends AgentSkill
     if (mode !== 'semantic') search.query = query;
     if (mode !== 'lexical')
     {
-      const { embeddings: [embedding] } = await this.openAIClient.createEmbeddings({ input: [query], model: this.embeddingModel });
-      Object.assign(search, { embedding, embeddingModel: this.embeddingModel, minimumScore: this.minimumScore });
+      const { client, model, minimumScore } = await this.readEmbeddingSettings();
+      const { embeddings: [embedding] } = await client.createEmbeddings({ input: [query], model });
+      Object.assign(search, { embedding, embeddingModel: model, minimumScore });
     }
     const results = [];
 
@@ -273,8 +275,21 @@ export class MemorySkill extends AgentSkill
     }
 
     return this.agent.memoryEngine.enqueueLongTermMemory({
-      streamUuid: stream.uuid, title: key, content: value, replaceMemoryUids, files, embeddingClient: this.openAIClient,
+      streamUuid: stream.uuid, title: key, content: value, replaceMemoryUids, files,
+      embeddingClient: (await this.readEmbeddingSettings()).client,
     });
+  }
+
+  async readEmbeddingSettings()
+  {
+    if (!this.settings)
+    {
+      return { client: this.openAIClient, model: this.embeddingModel, minimumScore: this.minimumScore };
+    }
+
+    const { url, apiKey, model, minimumScore = this.minimumScore } = await this.settings;
+    if (!model) throw new Error('MemorySkill requires an embedding model.');
+    return { client: new OpenAIEmbedding({ url, apiKey, model }), model, minimumScore };
   }
 
   async memory_file_download({ memoryFileUid, tempFileName = null }, context = {})

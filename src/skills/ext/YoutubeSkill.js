@@ -3,11 +3,15 @@ import { AgentSkill } from '../../AgentSkill.js';
 export class YoutubeSkill extends AgentSkill
 {
   #apiKey;
+  #url;
+  #settings;
 
-  constructor({ apiKey } = {})
+  constructor({ apiKey, url, settings } = {})
   {
     super();
     this.#apiKey = apiKey;
+    this.#url = url?.trim().replace(/\/+$/, '') || 'https://api.supadata.ai/v1';
+    this.#settings = settings;
     this.description = 'Retrieves timestamped YouTube video transcripts from existing subtitles and automatically generated captions.';
     this.tools = [{
       type: 'function',
@@ -45,7 +49,8 @@ export class YoutubeSkill extends AgentSkill
       throw this._invalidToolArgument('youtube_get_transcript', 'url', 'Expected a valid YouTube video URL, not a channel or playlist URL.');
     }
 
-    if (!this.#apiKey)
+    const configuration = this.#settings ? await this.#settings : { apiKey: this.#apiKey, url: this.#url };
+    if (!configuration.apiKey)
     {
       throw new Error('YoutubeSkill requires a Supadata API key.');
     }
@@ -56,7 +61,8 @@ export class YoutubeSkill extends AgentSkill
       throw new Error('HttpSkill must be registered to retrieve YouTube transcripts.');
     }
 
-    const endpoint = new URL('https://api.supadata.ai/v1/transcript');
+    const base = configuration.url?.trim().replace(/\/+$/, '') || 'https://api.supadata.ai/v1';
+    const endpoint = new URL(`${base}/transcript`);
     endpoint.searchParams.set('url', `https://www.youtube.com/watch?v=${videoId}`);
     endpoint.searchParams.set('mode', 'native');
     endpoint.searchParams.set('text', 'false');
@@ -70,7 +76,7 @@ export class YoutubeSkill extends AgentSkill
     {
       response = await httpSkill.get({
         url: endpoint.href,
-        headers: [{ name: 'x-api-key', value: this.#apiKey }, { name: 'Accept', value: 'application/json' }],
+        headers: [{ name: 'x-api-key', value: configuration.apiKey }, { name: 'Accept', value: 'application/json' }],
         redirect: 'error',
         signal: AbortSignal.timeout(30_000),
       });

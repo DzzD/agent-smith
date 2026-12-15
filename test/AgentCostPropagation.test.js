@@ -148,9 +148,12 @@ test('charges both Brave Search requests when news falls back to web', async () 
 {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
-  globalThis.fetch = async () =>
+  globalThis.fetch = async (url, options) =>
   {
     requestCount += 1;
+    assert.equal(url.origin + url.pathname, `https://brave.example.invalid/proxy/${requestCount === 1 ? 'news' : 'web'}/search`);
+    assert.equal(options.headers['X-Subscription-Token'], 'test-key');
+    assert.equal(options.redirect, 'error');
     const payload = requestCount === 1
       ? { news: { results: [] }, query: { original: 'test' } }
       : { web: { results: [] }, query: { original: 'test' } };
@@ -163,7 +166,8 @@ test('charges both Brave Search requests when news falls back to web', async () 
 
   try
   {
-    const result = await new BraveSearchSkill({ apiKey: 'test-key' }).brave_news_search({ query: 'test' });
+    const result = await new BraveSearchSkill({ apiKey: 'test-key', url: 'https://brave.example.invalid/proxy/' })
+      .brave_news_search({ query: 'test' });
     assert.equal(requestCount, 2);
     assert.equal(result.cost, 0.01);
   }

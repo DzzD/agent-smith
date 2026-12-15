@@ -1,0 +1,15 @@
+<div aria-labelledby="agent-connect-title">
+  <h2 data-zone="title" id="agent-connect-title">Connect agent</h2>
+  <div data-zone="body">
+    <form class="dialog-form">
+      <label>Agent URL<input name="endpoint" type="url" placeholder="http://127.0.0.1:31749" required></label>
+      <label>Username<input name="login" autocomplete="off" required></label>
+      <label>Access token<input name="token" type="password" autocomplete="new-password" required minlength="64" maxlength="64"></label>
+      <p class="form-message" data-message role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-cancel>Cancel</button>
+        <button type="submit" class="primary"><img class="button-icon" src="core/assets/icons/feather/link-2.svg" alt="">Connect</button>
+      </div>
+    </form>
+  </div>
+</div>

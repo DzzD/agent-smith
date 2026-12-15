@@ -1,0 +1,40 @@
+[data-appcore-class~="components.profile.profile-popup"]
+{
+    width: min(520px, calc(100vw - 32px));
+}
+
+[data-appcore-class~="components.profile.profile-popup"] > .window-header
+{
+    padding: 12px 20px;
+}
+
+[data-appcore-class~="components.profile.profile-popup"] > [data-zone="body"]
+{
+    padding: 24px;
+}
+
+[data-appcore-class~="components.profile.profile-popup"] .account-form
+{
+    display: grid;
+    gap: 14px;
+}
+
+[data-appcore-class~="components.profile.profile-popup"] .account-form p
+{
+    margin: 0;
+}
+
+[data-appcore-class~="components.profile.profile-popup"] input[readonly]
+{
+    background: var(--color-background);
+}
+
+[data-appcore-class~="components.profile.profile-popup"] .account-form-actions
+{
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 16px;
+    border-top: 1px solid var(--color-border);
+}

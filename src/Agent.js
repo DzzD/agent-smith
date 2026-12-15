@@ -10,6 +10,8 @@ import { AgentEventManager } from './AgentEventManager.js';
 import { AgentControlSkill } from './AgentControlSkill.js';
 import { AgentContextSkill } from './AgentContextSkill.js';
 import { AgentHttpServer } from './app/server/AgentHttpServer.js';
+import { AgentAdminServerComponent } from './app/server/components/AgentAdminServerComponent.js';
+import { AgentSetting } from './AgentSetting.js';
 import { OpenAIChatCompletion } from './net/client/openai/OpenAIChatCompletion.js';
 import { LazyLoadSkill } from './skills/core/LazyLoadSkill.js';
 import { MemoryEngine } from './MemoryEngine.js';
@@ -18,12 +20,17 @@ import { TriggerSkill } from './skills/ext/TriggerSkill.js';
 
 export class Agent
 {
+  #httpWatch;
+  #httpStart;
   static GLOBAL_STREAM_ID = '__global__';
   static VOLATILE_USER_MESSAGE_MARKER = 'This message is a system-generated volatile block.';
 
   volatileMessageRole = 'system';
   runtimeStateMessageRole = 'system';
+  protocolErrorMessageRole = 'system';
+  inputMessageRole = 'user';
   lastModelCallStats = new Map();
+  #modelClientSettings;
 
   static getModelCallMetrics(response)
   {
@@ -56,87 +63,33 @@ export class Agent
     };
   }
 
-  constructor({
-    agentUid = null,
-    name = 'Agent',
-    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-    openAIUrl = null,
-    openAIKey = null,
-    openAIModel = null,
-    openAIStream = false,
-    embeddingUrl = null,
-    embeddingKey = null,
-    embeddingModel = null,
-    maxContextSize = AgentUtils.defaultMaxContextSize,
-    readingToolMaxSize = '2%',
-    inlineToolMaxSize = '4%',
-    eventMaxSize = '15%',
-    memoryMaxRetentionMs = 1000 * 3600 * 24 * 7, //default to seven days
-    memoryMaxTokens = '5%',
-    mediumMemoryMaxRetentionMs = 30 * 86400000,
-    mediumMemoryMaxTokens = '5%',
-    memoryRecallMaxTokens = '2%',
-    memoryRecallMaxRecentMessages = 6,
-    memoryRecallCacheMaxEntries = 100,
-    memoryRecallResultLimit = 5,
-    memoryRecallMinimumScore = 0.45,
-    maxErrorsPerTool = 10,
-    maxErrorsPerTask = 15,
-    httpHost = '127.0.0.1',
-    httpPort = 31749,
-  } = {})
+  constructor(settings)
   {
-    this.agentUid = String(agentUid ?? '').trim();
-    this.name = name;
-    if (typeof timeZone !== 'string' || !/^[A-Za-z]/.test(timeZone))
+    this.settings = AgentSetting.from(settings);
+    const { state, embedding } = this.settings.runtime;
+    for (const key of Object.keys(state))
     {
-      throw new RangeError('The agent timeZone must be an IANA time zone, e.g. Europe/Paris.');
+      Object.defineProperty(this, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => state[key],
+        set: value => { state[key] = value; },
+      });
     }
-    try
-    {
-      this.timeZone = new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
-    }
-    catch (error)
-    {
-      if (!(error instanceof RangeError)) throw error;
-      throw new RangeError('The agent timeZone must be an IANA time zone, e.g. Europe/Paris.', { cause: error });
-    }
-    this.openAIUrl = openAIUrl;
-    this.openAIKey = openAIKey;
-    // this.openAIModel = 'deepseek-v4.1-flash-1017-mm';
-    this.openAIModel = openAIModel;
-    this.openAIStream = openAIStream;
+
     this.openAIClient = null;
     this.eventManager = null;
     this.memoryEngine = null;
     this.triggerManager = new TriggerManager(this);
-    this.maxContextSize = Number(maxContextSize);
-    if (!Number.isSafeInteger(this.maxContextSize) || this.maxContextSize <= 0)
-    {
-      throw new RangeError('maxContextSize must be a positive integer in tokens.');
-    }
-    this.readingToolMaxSize = AgentUtils.resolveSizeLimit(readingToolMaxSize, this.maxContextSize, 'readingToolMaxSize');
-    this.inlineToolMaxSize = AgentUtils.resolveSizeLimit(inlineToolMaxSize, this.maxContextSize, 'inlineToolMaxSize');
-    this.eventMaxSize = AgentUtils.resolveSizeLimit(eventMaxSize, this.maxContextSize, 'eventMaxSize');
-    this.memoryMaxRetentionMs = memoryMaxRetentionMs;
-    this.memoryMaxTokens = AgentUtils.resolveSizeLimit(memoryMaxTokens, this.maxContextSize, 'memoryMaxTokens', 1);
-    this.mediumMemoryMaxRetentionMs = mediumMemoryMaxRetentionMs;
-    this.mediumMemoryMaxTokens = AgentUtils.resolveSizeLimit(mediumMemoryMaxTokens, this.maxContextSize, 'mediumMemoryMaxTokens', 1);
-    this.memoryRecallMaxTokens = AgentUtils.resolveSizeLimit(memoryRecallMaxTokens, this.maxContextSize, 'memoryRecallMaxTokens', 1);
-    this.memoryRecallMaxRecentMessages = memoryRecallMaxRecentMessages;
-    this.memoryRecallCacheMaxEntries = memoryRecallCacheMaxEntries;
-    this.memoryRecallResultLimit = memoryRecallResultLimit;
-    this.memoryRecallMinimumScore = memoryRecallMinimumScore;
-    this.maxErrorsPerTool = maxErrorsPerTool;
-    this.maxErrorsPerTask = maxErrorsPerTask;
-    this.httpHost = httpHost;
-    this.httpPort = httpPort;
     this.httpServer = null;
     this.httpServices = [];
+    this.httpComponents = [];
 
     this.skills = new Map();
     this.registerSkill(new AgentControlSkill());
-    this.registerSkill(new AgentContextSkill({ url: embeddingUrl, apiKey: embeddingKey, model: embeddingModel }));
+    this.registerSkill(new AgentContextSkill(this.settings.runtime.liveModel
+      ? { settings: this.settings.skill.embedding }
+      : embedding));
     this.registerSkill(new LazyLoadSkill());
     this.registerSkill(new TriggerSkill());
     this.inputs = [];
@@ -277,7 +230,7 @@ export class Agent
   - Text, files, images, and documents are delivered only after a successful send through the destination channel tool.
   - If a required tool fails, inspect the error and try another reasonable approach.
   - If recovery is impossible, report the error using the appropriate response mechanism.
-  - Protocol errors in user-role metadata are internal execution feedback, never new user requests. Never expose or answer them directly.
+  - Messages tagged <protocol_error> are internal execution feedback, never new user requests. Never expose or answer them directly.
 </assistant_protocol>
 <how_you_work>
   - You are a single agent capable of operating across multiple independent streams.
@@ -376,8 +329,9 @@ export class Agent
   {
     const input = agentInput ?? this.getInputByStreamId(streamId);
     const events = await this.eventManager.buildStreamEventsPrompt(input.source, streamId);
+    const allowedRoles = ['user', 'assistant', 'tool', this.protocolErrorMessageRole, this.inputMessageRole];
     return events
-      .filter(({ role }) => ['user', 'assistant', 'tool'].includes(String(role || '').toLowerCase()));
+      .filter(({ role }) => allowedRoles.includes(String(role || '').toLowerCase()));
   }
 
 
@@ -417,10 +371,10 @@ ${triggerState}</runtime_protocol>
       `.trim();
   }
 
-  #getContextBudget(modelOptions)
+  #getContextBudget(modelOptions, modelClient = this.openAIClient)
   {
     const maxContextSize = this.maxContextSize;
-    const request = { ...this.openAIClient?.request, ...modelOptions.request };
+    const request = { ...modelClient?.request, ...modelOptions.request };
     const completionLimit = modelOptions.max_completion_tokens ?? request.max_completion_tokens;
     const tokenLimit = modelOptions.max_tokens ?? modelOptions.max_output_tokens ?? request.max_tokens;
     const outputLimits = [completionLimit, tokenLimit].filter(value => value != null).map(Number);
@@ -620,14 +574,32 @@ ${triggerState}</runtime_protocol>
   }
 
 
-  createOpenAIClient()
+  createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream } = this)
   {
     return new OpenAIChatCompletion({
-      apiKey: this.openAIKey,
-      request: { model: this.openAIModel },
-      url: this.openAIUrl,
-      stream: this.openAIStream,
+      apiKey: openAIKey,
+      request: { model: openAIModel },
+      url: openAIUrl,
+      stream: openAIStream,
     });
+  }
+
+  getModelClient()
+  {
+    return this.settings.runtime.liveModel ? this.#readModelClient() : this.openAIClient;
+  }
+
+  async #readModelClient()
+  {
+    const { openAIUrl, openAIKey, openAIModel, openAIStream } = await this.settings.refreshRuntime();
+    const previous = this.#modelClientSettings;
+    if (!this.openAIClient || previous?.url !== openAIUrl || previous?.apiKey !== openAIKey
+      || previous?.model !== openAIModel || previous?.stream !== openAIStream)
+    {
+      this.openAIClient = this.createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream });
+      this.#modelClientSettings = { url: openAIUrl, apiKey: openAIKey, model: openAIModel, stream: openAIStream };
+    }
+    return this.openAIClient;
   }
 
   createEventManager()
@@ -639,6 +611,7 @@ ${triggerState}</runtime_protocol>
   {
     return new MemoryEngine({
       agent: this,
+      settings: this.settings.runtime.liveModel ? this.settings : null,
       agentUuid: this.eventManager?.agentUuid,
       embeddingClient: this.skills.get('MemorySkill')?.openAIClient ?? this.skills.get('AgentContextSkill').embeddingClient,
       llm: new OpenAIChatCompletion({
@@ -693,9 +666,16 @@ ${triggerState}</runtime_protocol>
     return this;
   }
 
-  createHttpServer()
+  createHttpServer({ host = this.httpHost, port = this.httpPort } = {})
   {
-    return new AgentHttpServer(this, { host: this.httpHost, port: this.httpPort });
+    return new AgentHttpServer(this, { host, port });
+  }
+
+  registerHttpComponent(component)
+  {
+    if (this.httpServer) throw new Error('Register HTTP components before starting the agent.');
+    this.httpComponents.push(component);
+    return this;
   }
 
   async start()
@@ -704,8 +684,9 @@ ${triggerState}</runtime_protocol>
     this.eventManager = this.createEventManager();
 
     await this.eventManager.load();
+    if (this.eventManager.agentUuid) this.settings.agentUuid = this.eventManager.agentUuid;
     this.memoryEngine = this.createMemoryEngine();
-    await this.memoryEngine?.start({ reset: process.env.AGENT_MEMORY_RESET_ON_START === '1' });
+    await this.memoryEngine?.start({ reset: this.resetMemoryOnStart });
 
     for (const skill of this.skills.values())
     {
@@ -722,17 +703,40 @@ ${triggerState}</runtime_protocol>
       await input.start();
     }
 
-    if (this.httpServices.length)
+    await this.#startHttpServer();
+    if (!this.httpServer && this.eventManager.agentUuid)
     {
-      const server = this.createHttpServer();
-      for (const component of this.httpServices) server.registerService(component);
-      await server.start();
-      this.httpServer = server;
+      this.#httpWatch = setInterval(() =>
+      {
+        if (this.#httpStart) return;
+        this.#httpStart = this.#startHttpServer()
+          .then(() => { if (this.httpServer) clearInterval(this.#httpWatch); })
+          .catch(error => console.warn('[Agent] HTTP server could not start:', error.message))
+          .finally(() => { this.#httpStart = null; });
+      }, 5000);
+      this.#httpWatch.unref();
     }
+  }
+
+  async #startHttpServer()
+  {
+    const adminEnabled = async () => await this.settings.agent.api.adminEnabled === true;
+    if (!this.httpServices.length && !this.httpComponents.length && !await adminEnabled()) return;
+
+    const { host, port } = await this.settings.agent.api;
+    const server = this.createHttpServer({ host: host ?? this.httpHost, port: port ?? this.httpPort });
+    const admin = new AgentAdminServerComponent(this, adminEnabled);
+    if (!this.httpServices.some(service => service.path === admin.path)) server.registerService(admin);
+    for (const component of this.httpServices) server.registerService(component);
+    for (const component of this.httpComponents) server.registerServerComponent(component);
+    await server.start();
+    this.httpServer = server;
   }
 
   async stop()
   {
+    clearInterval(this.#httpWatch);
+    await this.#httpStart;
     if (this.httpServer)
     {
       await this.httpServer.stop();
@@ -837,8 +841,9 @@ ${triggerState}</runtime_protocol>
       const contextStartedAt = performance.now();
 
       this.pendingStreams.delete(streamKey);
+      const modelClient = await this.getModelClient();
       const modelOptions = this.getModelCallOptions({ streamId });
-      const contextBudget = this.#getContextBudget(modelOptions);
+      const contextBudget = this.#getContextBudget(modelOptions, modelClient);
       const { reservedTokens, inputBudget, targetSize } = contextBudget;
       const maxContextSize = this.maxContextSize;
       let context;
@@ -855,8 +860,8 @@ ${triggerState}</runtime_protocol>
         const tools = this.buildModelTools(undefined, streamId);
         const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ instructions, input, tools, ...modelOptions });
         options = buildOptions(context);
-        averageCharsPerToken = this.openAIClient.averageCharsPerToken;
-        contextSize = this.openAIClient.getContextTokenSize(options);
+        averageCharsPerToken = modelClient.averageCharsPerToken;
+        contextSize = modelClient.getContextTokenSize(options);
         if (inputBudget > 0 && contextSize > inputBudget)
         {
           const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
@@ -864,7 +869,7 @@ ${triggerState}</runtime_protocol>
           signal?.throwIfAborted();
           context = await this.getContext(streamId, null, agentInput);
           options = buildOptions(context);
-          contextSize = this.openAIClient.getContextTokenSize(options);
+          contextSize = modelClient.getContextTokenSize(options);
         }
       }
       finally
@@ -915,7 +920,7 @@ ${triggerState}</runtime_protocol>
       try
       {
         signal?.throwIfAborted();
-        response = await this.openAIClient.generate(options);
+        response = await modelClient.generate(options);
         previousModelCallEndedAt = performance.now();
         const durationMs = Math.round(previousModelCallEndedAt - callStartedAt);
         const rawModelCost = response?.cost;
@@ -925,8 +930,8 @@ ${triggerState}</runtime_protocol>
         const { durationMs: httpDurationMs, timeToFirstTokenMs, outputTokensPerSecond } = response?.metrics ?? {};
         const sentRequest = response?.request;
         const sentTools = sentRequest?.tools ?? options.tools;
-        const sentMessages = sentRequest?.messages?.filter(({ role, content }) =>
-          role !== 'system' || (typeof content === 'string' && content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n`))) ?? options.input;
+        const sentMessages = sentRequest?.messages?.filter(({ role, content }, index) =>
+          index !== 0 || role !== 'system' || content !== options.instructions) ?? options.input;
         const { memoryMessage, memorySections, runtimeProtocolMessage } = context;
         const findSentMessage = (expected) => expected && sentMessages.findLast(({ role, content }) =>
           role === expected.role && content === expected.content);
@@ -939,7 +944,7 @@ ${triggerState}</runtime_protocol>
         const memoryLevels = !sentMemory ? {} : Object.fromEntries(Object.entries(memorySections).map(([name, section]) =>
           [name, estimate(JSON.stringify(section).length - 2)]));
         const lastSuccessfulCall = {
-          requestedModel: sentRequest?.model ?? options.model ?? options.request?.model ?? this.openAIClient.request?.model ?? this.openAIModel,
+          requestedModel: sentRequest?.model ?? options.model ?? options.request?.model ?? modelClient.request?.model ?? this.openAIModel,
           model: response?.model,
           promptTokens: Number.isSafeInteger(promptTokens) && promptTokens >= 0 ? promptTokens : null,
           cachedPromptTokens,
@@ -1078,6 +1083,7 @@ ${triggerState}</runtime_protocol>
 
   async executeToolCalls(agentInput, streamId, toolCalls, taskState, signal)
   {
+    if (this.settings.runtime.liveModel) await this.settings.refreshRuntime();
     signal?.throwIfAborted();
     const results = [];
     const preparedCalls = toolCalls.map((toolCall) =>
@@ -1569,7 +1575,7 @@ ${triggerState}</runtime_protocol>
 
   getInputByStreamId(streamId)
   {
-    return this.inputs.find((input) => input.hasStream(streamId)) ?? null;
+    return this.inputs.find((input) => input.isAvailable?.() !== false && input.hasStream(streamId)) ?? null;
   }
 
   getStreamKey(agentInput, streamId)
@@ -1579,7 +1585,7 @@ ${triggerState}</runtime_protocol>
 
   getInputBySource(source)
   {
-    return this.inputs.find((input) => input.source === source) ?? null;
+    return this.inputs.find((input) => input.isAvailable?.() !== false && input.source === source) ?? null;
   }
 
   isSkillLoadOnDemand(skill)

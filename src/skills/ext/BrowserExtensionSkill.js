@@ -4,6 +4,11 @@ import { AgentUtils } from '../../AgentUtils.js';
 
 export class BrowserExtensionSkill extends AgentSkill
 {
+  isInitialized()
+  {
+    return this.browserExtensionInput.isAvailable?.() !== false;
+  }
+
   constructor({ browserExtensionInput })
   {
     super();

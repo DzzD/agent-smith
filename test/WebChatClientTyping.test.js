@@ -2,6 +2,55 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WebChatClient } from '../src/net/client/WebChatClient.js';
 
+test('WebChat refreshes credentials on a running connection', async t =>
+{
+  let config = {};
+  const logins = [];
+  const streams = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    if (String(url).endsWith('/login'))
+    {
+      logins.push([String(url), JSON.parse(options.body).password]);
+      return Response.json({ token: `token-${logins.length}`, user: { id: 'agent' } });
+    }
+
+    streams.push(options.signal);
+    return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const client = new WebChatClient({ settings: { then: resolve => resolve({ ...config }) } });
+  t.after(() => client.stop());
+  await client.start();
+  assert.equal(logins.length, 0);
+
+  config = { url: 'https://first.example.test', login: 'agent', password: 'first-password' };
+  await client.refreshSettings();
+  await client.refreshSettings();
+  assert.equal(logins.length, 1);
+  assert.equal(client.authToken, 'token-1');
+
+  config.maxBodySizeBytes = 234;
+  await client.refreshSettings();
+  assert.equal(logins.length, 1);
+  assert.equal(streams[0].aborted, false);
+  assert.equal(client.maxBodySizeBytes, 234);
+
+  config = { url: 'https://second.example.test', login: 'agent', password: 'second-password', maxBodySizeBytes: 123 };
+  await client.refreshSettings();
+  assert.deepEqual(logins, [
+    ['https://first.example.test/login', 'first-password'],
+    ['https://second.example.test/login', 'second-password'],
+  ]);
+  assert.equal(streams[0].aborted, true);
+  assert.equal(client.authToken, 'token-2');
+  assert.equal(client.maxBodySizeBytes, 123);
+
+  config = {};
+  await client.refreshSettings();
+  assert.equal(client.authToken, '');
+  assert.equal(streams[1].aborted, true);
+});
+
 test('renews typing until the assistant explicitly stops the task', async (testContext) =>
 {
   const requests = [];

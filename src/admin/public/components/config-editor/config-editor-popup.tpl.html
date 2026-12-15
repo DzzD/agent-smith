@@ -1,0 +1,13 @@
+<div aria-labelledby="setting-dialog-title">
+  <h2 data-zone="title" id="setting-dialog-title" data-title>Setting</h2>
+  <div data-zone="body">
+    <form class="dialog-form">
+      <label>Key<input name="key" required pattern="[A-Z][A-Z0-9_]{0,127}"></label>
+      <label data-description>Description<textarea name="description" rows="2" maxlength="2000"></textarea></label>
+      <label class="check-label" data-unset><input name="unset" type="checkbox"> No global value</label>
+      <div data-value></div>
+      <p class="form-message" data-message role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="secondary" data-cancel>Cancel</button><button type="submit" class="primary">Save</button></div>
+    </form>
+  </div>
+</div>

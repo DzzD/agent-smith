@@ -1,0 +1,34 @@
+[data-appcore-class~="components.account-navigation.account-navigation-component"]
+{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    border-top: 1px solid #344039;
+    padding: 14px 0 0;
+}
+
+[data-appcore-class~="components.account-navigation.account-navigation-component"] button.nav-link
+{
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    height: auto;
+    padding: 10px 12px;
+    border: 1px solid #46534b;
+    background: transparent;
+}
+
+@media (max-width: 700px)
+{
+    [data-appcore-class~="components.account-navigation.account-navigation-component"] button.nav-link span
+    {
+        display: none;
+    }
+
+    [data-appcore-class~="components.account-navigation.account-navigation-component"] button.nav-link img
+    {
+        margin-inline-end: 0;
+    }
+}

@@ -682,6 +682,7 @@ export class HttpSkill extends AgentSkill
       bodyMode: args.bodyMode ?? 'raw',
       formFields: args.formFields ?? null,
       files: args.files ?? null,
+      redirect: args.redirect,
     }, context);
 
     return this._handleResponse(result, args.outputMode, args.outputFileName, context);

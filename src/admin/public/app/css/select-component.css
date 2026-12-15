@@ -1,0 +1,29 @@
+@import url("../../core/css/core-select-component.css");
+
+[data-appcore-class~="app.js.select-component"]
+{
+    width: 100%;
+    min-width: 0;
+}
+
+[data-appcore-class~="app.js.select-component"] > [data-zone="button"]
+{
+    min-width: 0;
+    border-radius: 0;
+    border-color: var(--color-border);
+}
+
+[data-appcore-class~="app.js.select-component"] > [data-zone="options"]
+{
+    position: fixed;
+    right: auto;
+    border-radius: 0;
+    border-color: var(--color-border);
+}
+
+[data-appcore-class~="app.js.select-component"] > [data-zone="options"] > .select-option.is-selected
+{
+    background: #fff3e8;
+    color: var(--color-accent);
+    box-shadow: inset 3px 0 var(--admin-action);
+}

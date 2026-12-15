@@ -1,0 +1,31 @@
+<section class="workspace-screen">
+  <header class="workspace-header" data-zone="header">
+    <div>
+      <p class="workspace-context" data-context hidden><span class="agent-identity"><span data-agent-name></span><span data-agent-connection></span></span></p>
+      <h1>Information</h1>
+    </div>
+    <p class="form-message" data-message role="status"></p>
+  </header>
+  <div data-zone="body">
+    <p class="form-message" data-connection-error role="status"></p>
+    <div class="panel agent-details" data-details hidden>
+      <div class="agent-avatar-controls">
+        <button type="button" class="agent-avatar" data-change-avatar aria-label="Choose avatar" aria-disabled="true" tabindex="-1">
+          <img data-avatar alt="Agent avatar" hidden>
+          <span data-avatar-placeholder><img src="core/assets/icons/feather/cpu.svg" alt=""></span>
+        </button>
+        <button type="button" class="agent-avatar-remove" data-remove-avatar aria-label="Remove avatar" title="Remove avatar" hidden>
+          <img src="core/assets/icons/feather/x.svg" alt="">
+        </button>
+        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-avatar-input hidden>
+      </div>
+      <dl>
+        <dt>Name</dt><dd data-name></dd>
+        <dt>Agent UID</dt><dd data-uid></dd>
+        <dt>UUID</dt><dd><code data-uuid></code></dd>
+        <dt data-public-url-label hidden>Public API URL</dt><dd data-public-url hidden></dd>
+        <dt>Status</dt><dd data-connection-state></dd>
+      </dl>
+    </div>
+  </div>
+</section>

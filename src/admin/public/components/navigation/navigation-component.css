@@ -1,0 +1,100 @@
+[data-appcore-class~="components.navigation.navigation-component"]
+{
+    background: var(--admin-sidebar);
+    color: #f4f7f3;
+    display: flex;
+    flex-direction: column;
+    padding: 24px 18px;
+    gap: 14px;
+    height: 100%;
+    min-height: 0;
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .console-brand small
+{
+    display: block;
+    color: #aab5ae;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .connect-agent
+{
+    width: 100%;
+    min-width: 0;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .nav-link img:not(.agent-list-avatar)
+{
+    filter: brightness(0) invert(1);
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .console-brand
+{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 8px 22px;
+    border-bottom: 1px solid #344039;
+    font-size: 1.05rem;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .console-brand .brand-symbol
+{
+    flex-shrink: 0;
+    width: 42px;
+    height: 42px;
+    font-weight: 900;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section
+{
+    padding-top: 12px;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section + .navigation-section
+{
+    border-top: 1px solid #46534b;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section > h2
+{
+    margin: 0 10px 8px;
+    color: #aab5ae;
+    font-size: .72rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .nav-link
+{
+    display: block;
+    padding: 9px 10px;
+    border-left: 3px solid transparent;
+    color: #d8dfda;
+    text-decoration: none;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .nav-link[aria-current="page"]
+{
+    background: #27382e;
+    color: #fff;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .nav-link[aria-current="page"]
+{
+    border-left-color: #f0a05b;
+    color: #f0a05b;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .global-nav
+{
+    font-weight: 600;
+}
+
+@media (max-width: 700px)
+{
+    [data-appcore-class~="components.navigation.navigation-component"]
+    {
+        padding-inline: 8px;
+    }
+}

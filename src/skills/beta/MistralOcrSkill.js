@@ -8,13 +8,14 @@ import { AgentUtils } from '../../AgentUtils.js';
 
 export class MistralOcrSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model } = {})
+  constructor({ url, apiKey, model, settings } = {})
   {
     super();
 
     this.url = url;
     this.apiKey = apiKey;
     this.model = model;
+    this.settings = settings;
 
     this.description = 'Provides OCR and document text extraction from images and PDF documents using Mistral OCR.';
 
@@ -111,7 +112,7 @@ Rules:
     return this.agent.skills.get('TempFileManagerSkill');
   }
 
-  logResponse(httpResponse, response)
+  logResponse(httpResponse, response, endpointUrl = new URL('/v1/ocr', this.url).toString())
   {
     const payload = JSON.parse(JSON.stringify(response, (key, value) =>
     {
@@ -125,7 +126,7 @@ Rules:
 
     console.dir({
       method: 'POST',
-      endpointUrl: new URL('/v1/ocr', this.url).toString(),
+      endpointUrl,
       status: httpResponse.status,
       statusText: httpResponse.statusText,
       headers: Object.fromEntries(httpResponse.headers.entries()),
@@ -135,6 +136,7 @@ Rules:
 
   async mistral_ocr(args, context = {})
   {
+    const { url, apiKey, model } = this.settings ? await this.settings : this;
     const tempFileManager = this.tempFileManagerSkill;
     const file = await tempFileManager._getFile(args.tempFileName, context.streamId, true, context);
 
@@ -147,12 +149,12 @@ Rules:
       allowBinaryBase64: true,
     }, { ...context, streamId: context.streamId });
 
-    if (!this.url)
+    if (!url)
     {
       throw new Error('SKILL_MISTRAL_OCR_URL is required.');
     }
 
-    if (!this.apiKey)
+    if (!apiKey)
     {
       throw new Error('SKILL_MISTRAL_OCR_KEY is required.');
     }
@@ -180,14 +182,15 @@ Rules:
     const extractFooter = args.extractFooter ?? false;
     const includeImages = args.includeImages ?? false;
 
-    const httpResponse = await fetch(new URL('/v1/ocr', this.url), {
+    const endpointUrl = new URL('/v1/ocr', url).toString();
+    const httpResponse = await fetch(endpointUrl, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: this.model,
+        model,
         document,
         include_blocks: includeBlocks,
         extract_header: extractHeader,
@@ -197,7 +200,7 @@ Rules:
     });
 
     const response = await httpResponse.json();
-    this.logResponse(httpResponse, response);
+    this.logResponse(httpResponse, response, endpointUrl);
 
     if (!httpResponse.ok)
     {

@@ -14,13 +14,13 @@
  */
 
 import { CoreDbManager } from '../../core/db/CoreDbManager.js';
+import { AgentSetting } from '../../AgentSetting.js';
 
 export class DbManager extends CoreDbManager
 {
 	static getConnector(databaseName = null, connectionUid = 'default')
 	{
-		const configuredDatabaseName = String(process.env.AGENT_PG_DB ?? '').trim();
-
-		return super.getConnector(configuredDatabaseName || databaseName, connectionUid);
+		const name = this._databases.has(databaseName) ? databaseName : AgentSetting.configuredDatabaseName || databaseName;
+		return super.getConnector(name, connectionUid);
 	}
 }

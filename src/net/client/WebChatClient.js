@@ -4,19 +4,29 @@
  * Licensed under the MIT License.
  */
 
+import { isDeepStrictEqual } from 'node:util';
+
 export class WebChatClient
 {
+  #appliedSettings;
+  #settingsTimer;
+  #authentication;
+
   constructor({
     apiBaseUrl = 'http://127.0.0.1:3000/webchat/api',
     login,
     password,
     maxBodySizeBytes = 25 * 1024 * 1024,
     reconnectDelayMs = 10000,
+    settings,
+    settingsRefreshMs = 5000,
   })
   {
     this.apiBaseUrl = apiBaseUrl.trim().replace(/\/+$/, '');
     this.maxBodySizeBytes = Number(maxBodySizeBytes);
     this.reconnectDelayMs = reconnectDelayMs;
+    this.settings = settings;
+    this.settingsRefreshMs = settingsRefreshMs;
     this.loginCredentials = { login, password };
     this.messageHandler = null;
     this.authToken = '';
@@ -59,6 +69,14 @@ export class WebChatClient
 
     const { login, password } = this.loginCredentials;
     await this.#authenticateAndConnect({ login, password, throwOnFailure: false });
+    if (this.settings && !this.isStopped && !this.#settingsTimer)
+    {
+      this.#settingsTimer = setInterval(() => this.refreshSettings().catch(error =>
+      {
+        console.warn('[WebChatClient] Configuration refresh failed:', error.message);
+      }), this.settingsRefreshMs);
+      this.#settingsTimer.unref();
+    }
 
     return this;
   }
@@ -66,7 +84,24 @@ export class WebChatClient
   async stop()
   {
     this.isStopped = true;
+    clearInterval(this.#settingsTimer);
+    this.#settingsTimer = null;
+    this.#appliedSettings = undefined;
     this.#initializeConnectionState();
+    await this.#authentication;
+  }
+
+  async refreshSettings()
+  {
+    if (!this.settings || this.isStopped) return;
+    const configuration = await this.settings;
+    if (this.isStopped) return;
+    const { url, login, password, maxBodySizeBytes } = configuration;
+    this.maxBodySizeBytes = maxBodySizeBytes ?? 25 * 1024 * 1024;
+    if (!isDeepStrictEqual({ url, login, password }, this.#appliedSettings))
+    {
+      await this.#authenticateAndConnect({ configuration });
+    }
   }
 
   async sendMessage(streamId, message, format = 'html', parentMessageId = null, attachments = [], metadata)
@@ -651,11 +686,35 @@ export class WebChatClient
     }
   }
 
-  async #authenticateAndConnect({ login, password, throwOnFailure = false })
+  async #authenticateAndConnect(options)
+  {
+    this.#authentication ??= this.#connect(options).finally(() => { this.#authentication = null; });
+    return await this.#authentication;
+  }
+
+  async #connect({ login, password, throwOnFailure = false, configuration })
   {
     try
     {
-      this.#initializeConnectionState();
+      if (this.settings)
+      {
+        const current = configuration ?? await this.settings;
+        const { url, login: configuredLogin, password: configuredPassword, maxBodySizeBytes } = current;
+        if (this.isStopped) return { ok: false };
+        this.#appliedSettings = { url, login: configuredLogin, password: configuredPassword };
+        this.authToken = '';
+        this.userId = '';
+        this.apiBaseUrl = url?.trim().replace(/\/+$/, '');
+        this.maxBodySizeBytes = maxBodySizeBytes ?? 25 * 1024 * 1024;
+        this.#initializeConnectionState();
+        if (!this.apiBaseUrl || !configuredLogin || !configuredPassword)
+        {
+          return { ok: false, error: 'WebChat requires a URL, login and password.' };
+        }
+        login = configuredLogin;
+        password = configuredPassword;
+      }
+      else this.#initializeConnectionState();
 
       const response = await fetch(`${this.apiBaseUrl}/login`, {
         method: 'POST',
@@ -682,6 +741,7 @@ export class WebChatClient
 
       const token = payload.token;
       const userId = String(payload?.user?.id ?? '').trim();
+      if (this.isStopped) return { ok: false };
 
       this.authToken = token;
       this.userId = userId;

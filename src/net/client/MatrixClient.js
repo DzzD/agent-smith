@@ -4,6 +4,7 @@
  * Licensed under the MIT License.
  */
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   MatrixClient as MatrixSdkClient,
   MatrixAuth,
@@ -12,8 +13,44 @@ import {
 } from 'matrix-bot-sdk';
 import { StoreType } from '@matrix-org/matrix-sdk-crypto-nodejs';
 
+class ReloadableMatrixSdkClient extends MatrixSdkClient
+{
+  #retired = false;
+  #processing;
+
+  async doSync(token)
+  {
+    const response = await super.doSync(token);
+    if (this.#retired) throw new Error('Matrix connection was replaced.');
+    return response;
+  }
+
+  async processSync(response, emit)
+  {
+    if (this.#retired) return;
+    this.#processing = super.processSync(response, emit);
+    try { await this.#processing; }
+    finally { this.#processing = null; }
+  }
+
+  async disconnect()
+  {
+    this.#retired = true;
+    this.stop();
+    try { await this.#processing; }
+    finally { this.crypto?.engine?.machine?.close(); }
+  }
+}
+
 export class MatrixClient
 {
+  #appliedSettings;
+  #refresh;
+  #timer;
+  #stopped = false;
+  #handlers = new Set();
+  #getProfileAvatar;
+
   constructor({
     matrixServerUrl,
     username = null,
@@ -21,6 +58,9 @@ export class MatrixClient
     accessToken = null,
     deviceId = null,
     storagePath = './.matrix-storage',
+    settings,
+    settingsDirectory,
+    settingsRefreshMs = 5000,
   })
   {
     this.matrixServerUrl = matrixServerUrl;
@@ -29,6 +69,9 @@ export class MatrixClient
     this.accessToken = accessToken;
     this.deviceId = deviceId;
     this.storagePath = storagePath;
+    this.settings = settings;
+    this.settingsDirectory = settingsDirectory;
+    this.settingsRefreshMs = settingsRefreshMs;
     this.hideProfile = false;
     this.client = null;
     this.typingStreams = new Map();
@@ -89,18 +132,13 @@ export class MatrixClient
 
     console.log(`[MatrixClient] Discovered SKILL_MATRIX_DEVICE_ID = ${this.deviceId}`);
 
-    if (typeof this.accessToken === 'string' && this.accessToken.trim())
-    {
-      console.log(`[MatrixClient] Current SKILL_MATRIX_ACCESS_TOKEN = ${this.accessToken}`);
-    }
-
     return discoveredDeviceId;
   }
 
   createMatrixClient(token, homeserverUrl = this.matrixServerUrl)
   {
     const { storageProvider, cryptoStore } = this.createStorageProviders();
-    return new MatrixSdkClient(homeserverUrl, token, storageProvider, cryptoStore);
+    return new ReloadableMatrixSdkClient(homeserverUrl, token, storageProvider, cryptoStore);
   }
 
   async putAccountData(accountData = {}, accountDataType = 'mon.type')
@@ -137,7 +175,81 @@ export class MatrixClient
     return await this.putAccountData({ hide_profile: hidden }, 'im.vector.hide_profile');
   }
 
-  async connect()
+  async connect({ getProfileAvatar } = {})
+  {
+    this.#getProfileAvatar = getProfileAvatar;
+    if (!this.settings) return await this.#connect();
+    this.#stopped = false;
+    try { await this.refreshSettings(); }
+    catch (error)
+    {
+      console.warn('[MatrixClient] Initial connection failed:', error.message);
+    }
+    if (!this.#stopped && !this.#timer)
+    {
+      this.#timer = setInterval(() => this.refreshSettings().catch(error =>
+      {
+        console.warn('[MatrixClient] Configuration refresh failed:', error.message);
+      }), this.settingsRefreshMs);
+      this.#timer.unref();
+    }
+  }
+
+  async refreshSettings()
+  {
+    if (!this.settings || this.#stopped) return;
+    this.#refresh ??= this.#applySettings().finally(() => { this.#refresh = null; });
+    await this.#refresh;
+  }
+
+  async #applySettings()
+  {
+    const { autoAcceptInvites, ...connection } = await this.settings;
+    if (this.#stopped) return;
+    this.autoAcceptInvites = autoAcceptInvites === true;
+    if (isDeepStrictEqual(connection, this.#appliedSettings)) return;
+
+    await this.#disconnect();
+    if (this.#stopped) return;
+    if (connection.url && (connection.accessToken || connection.username))
+    {
+      this.matrixServerUrl = connection.url;
+      this.username = connection.username;
+      this.password = connection.password;
+      this.accessToken = connection.accessToken;
+      this.deviceId = connection.deviceId;
+      this.storagePath = path.resolve(this.settingsDirectory ?? '.', connection.storagePath || './.matrix-client-storage');
+      try { await this.#connect(); }
+      catch (error)
+      {
+        await this.#disconnect();
+        throw error;
+      }
+    }
+    this.#appliedSettings = connection;
+  }
+
+  async #disconnect()
+  {
+    const client = this.client;
+    this.client = null;
+    this.#appliedSettings = undefined;
+    for (const { timeout } of this.typingStreams.values()) clearTimeout(timeout);
+    this.typingStreams.clear();
+    if (client?.disconnect) await client.disconnect();
+    else client?.stop?.();
+  }
+
+  async stop()
+  {
+    this.#stopped = true;
+    clearInterval(this.#timer);
+    this.#timer = null;
+    try { await this.#refresh; }
+    finally { await this.#disconnect(); }
+  }
+
+  async #connect()
   {
     if (!this.accessToken)
     {
@@ -145,7 +257,6 @@ export class MatrixClient
       const tempClient = await auth.passwordLogin(this.username, this.password);
 
       this.accessToken = tempClient.accessToken;
-      console.log(`New accessToken = ${this.accessToken}`);
       this.matrixServerUrl = tempClient.homeserverUrl ?? this.matrixServerUrl;
     }
 
@@ -166,13 +277,14 @@ export class MatrixClient
       console.warn('[MatrixClient] Unable to pre-initialize m.direct account data:', error?.message || error);
     }
 
-    this.client.on('room.invite', async (roomId) =>
+    const client = this.client;
+    client.on('room.invite', async (roomId) =>
     {
-      if (this.autoAcceptInvites !== true) return;
+      if (this.client !== client || this.autoAcceptInvites !== true) return;
 
       try
       {
-        await this.client.joinRoom(roomId);
+        await client.joinRoom(roomId);
         console.log(`[MatrixClient] Joined room ${roomId}`);
       }
       catch (error)
@@ -181,7 +293,8 @@ export class MatrixClient
       }
     });
 
-    await this.client.start();
+    for (const handler of this.#handlers) this.#listen(client, handler);
+    await client.start();
 
     try
     {
@@ -195,6 +308,20 @@ export class MatrixClient
     }
 
     await this.queryOwnDevice();
+
+    try
+    {
+      const avatar = await this.#getProfileAvatar?.();
+      if (avatar)
+      {
+        const url = await client.uploadContent(avatar.content, avatar.content_type);
+        await client.setAvatarUrl(url);
+      }
+    }
+    catch (error)
+    {
+      console.warn('[MatrixClient] Unable to synchronize the profile avatar:', error.message);
+    }
   }
 
   async getUserId()
@@ -204,8 +331,16 @@ export class MatrixClient
 
   onMessage(handler)
   {
-    this.client.on('room.event', async (roomId, event) =>
+    if (this.#handlers.has(handler)) return;
+    this.#handlers.add(handler);
+    if (this.client) this.#listen(this.client, handler);
+  }
+
+  #listen(client, handler)
+  {
+    client.on('room.event', async (roomId, event) =>
     {
+      if (this.client !== client) return;
       const eventType = String(event?.type || '');
 
       if (!['m.room.message', 'm.reaction'].includes(eventType))
@@ -589,7 +724,8 @@ export class MatrixClient
 
   async sendFile(roomId, buffer, fileName, mimeType = 'application/octet-stream', replyToEventId = null, metadata)
   {
-    const mxcUrl = await this.client.uploadContent(buffer, mimeType, fileName);
+    const client = this.client;
+    const mxcUrl = await client.uploadContent(buffer, mimeType, fileName);
 
     const payload = {
       msgtype: 'm.file',
@@ -612,7 +748,8 @@ export class MatrixClient
       };
     }
 
-    const sendResult = await this.client.sendMessage(roomId, payload);
+    if (client !== this.client) throw new Error('Matrix connection changed during the upload.');
+    const sendResult = await client.sendMessage(roomId, payload);
 
     if (this.typingStreams.get(roomId)?.typing)
     {
@@ -633,6 +770,7 @@ export class MatrixClient
 
   async sendImage(roomId, buffer, fileName, mimeType = 'image/png', replyToEventId = null, metadata)
   {
+    const client = this.client;
     if (!/\.[a-z0-9]+$/i.test(fileName))
     {
       const extensionByMimeType = {
@@ -644,7 +782,7 @@ export class MatrixClient
       fileName += extensionByMimeType[mimeType] || '.png';
     }
 
-    const mxcUrl = await this.client.uploadContent(buffer, mimeType, fileName);
+    const mxcUrl = await client.uploadContent(buffer, mimeType, fileName);
 
     const payload = {
       msgtype: 'm.image',
@@ -667,7 +805,8 @@ export class MatrixClient
       };
     }
 
-    const sendResult = await this.client.sendMessage(roomId, payload);
+    if (client !== this.client) throw new Error('Matrix connection changed during the upload.');
+    const sendResult = await client.sendMessage(roomId, payload);
 
     if (this.typingStreams.get(roomId)?.typing)
     {

@@ -9,9 +9,10 @@ import { OpenAITranscribe } from '../../net/client/openai/OpenAITranscribe.js';
 
 export class OpenAiAudioTranscribeSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model })
+  constructor({ url, apiKey, model, settings })
   {
     super();
+    this.settings = settings;
     this.openAIClient = new OpenAITranscribe({
       url,
       apiKey,
@@ -112,7 +113,13 @@ Rules:
       allowBinaryBase64: true,
     }, { ...context, streamId: context.streamId });
 
-    const response = await this.openAIClient.transcribe({
+    let client = this.openAIClient;
+    if (this.settings)
+    {
+      const { url, apiKey, model } = await this.settings;
+      client = new OpenAITranscribe({ url, apiKey, model });
+    }
+    const response = await client.transcribe({
       filename: args.tempFileName,
       mimeType: file.mimeType,
       base64,

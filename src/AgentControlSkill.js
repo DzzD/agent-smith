@@ -55,7 +55,7 @@ Use empty arguments outside delegated tasks. Result and files are ignored in ord
 
   async agent_communication_list_sources()
   {
-    return { sources: [...new Set(this.agent.inputs.map(({ source }) => source))] };
+    return { sources: [...new Set(this.agent.inputs.filter(input => input.isAvailable?.() !== false).map(({ source }) => source))] };
   }
 
   async yield_until_next_event(args, context)

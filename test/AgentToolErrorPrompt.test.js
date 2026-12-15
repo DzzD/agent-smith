@@ -60,6 +60,28 @@ test('logs rejected assistant text without reinjecting it into the prompt', asyn
   assert.deepEqual(messages, [{ role: 'user', content: feedback }, { role: 'user', content: feedback }]);
 });
 
+test('uses configurable roles for incoming messages and protocol errors in the stream prompt', async (contextTest) =>
+{
+  const agent = new Agent();
+  agent.eventManager = agent.createEventManager();
+  contextTest.mock.method(agent.eventManager, 'getLastEvents', async () => [
+    { type: 'input_message', data: 'Hello' },
+    { type: 'input_file', data: { tempFileName: 'notes.txt' } },
+    { type: 'input_reaction', data: { reactionKey: '+1' } },
+    { type: 'protocol_error', data: { reason: 'assistant_no_tool_call' } },
+  ]);
+  const agentInput = { source: 'webchat' };
+
+  const defaults = await agent.buildStreamEventsPrompt('room', agentInput);
+  assert.deepEqual(defaults.map(({ role }) => role), ['user', 'user', 'user', 'user']);
+
+  agent.inputMessageRole = 'developer';
+  agent.protocolErrorMessageRole = 'system';
+  const configured = await agent.buildStreamEventsPrompt('room', agentInput);
+  assert.deepEqual(configured.map(({ role }) => role), ['developer', 'developer', 'developer', 'system']);
+  assert.deepEqual(configured.map(({ content }) => content), defaults.map(({ content }) => content));
+});
+
 test('empty output uses the same recovery instructions without suggesting a messaging tool', async (contextTest) =>
 {
   const agent = new Agent();

@@ -1,0 +1,23 @@
+@import url('../../core/css/core-theme.css');
+
+:root
+{
+    --color-background: #f4f7f3;
+    --color-surface: #fff;
+    --color-primary: #24352b;
+    --color-secondary: #53665b;
+    --color-accent: #a64e12;
+    --admin-action: #dd761c;
+    --admin-action-hover: #bc6015;
+    --admin-blue: #2563a6;
+    --admin-blue-hover: #1f548d;
+    --admin-red: #b82d35;
+    --admin-red-hover: #95242b;
+    --admin-sidebar: #17211b;
+    --color-text: #17211b;
+    --color-border: #d9e0da;
+    --main-background: var(--color-background);
+    --font-family: 'Aptos', 'Segoe UI', sans-serif;
+    --font-family-2: var(--font-family);
+    --appcore-cut: 0px;
+}

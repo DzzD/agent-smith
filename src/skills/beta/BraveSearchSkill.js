@@ -12,6 +12,8 @@ export class BraveSearchSkill extends AgentSkill
 
   constructor({
     apiKey,
+    url,
+    settings,
     offset = 0,
     count = 20,
     country = 'FR',
@@ -23,6 +25,8 @@ export class BraveSearchSkill extends AgentSkill
   {
     super();
     this.apiKey = apiKey;
+    this.settings = settings;
+    this.url = url?.trim().replace(/\/+$/, '') || 'https://api.search.brave.com/res/v1';
     this.offset = offset;
     this.count = count;
     this.country = country;
@@ -143,8 +147,9 @@ Searching rules:
 
   async brave_news_search(args)
   {
+    const config = this.settings ? await this.settings : this;
     const result = await this.#search({
-      endpoint: 'https://api.search.brave.com/res/v1/news/search',
+      config,
       args,
       resultKey: 'news',
     });
@@ -160,7 +165,7 @@ Searching rules:
     }
 
     const fallback = await this.#search({
-      endpoint: 'https://api.search.brave.com/res/v1/web/search',
+      config,
       args,
       resultKey: 'web',
     });
@@ -178,7 +183,7 @@ Searching rules:
   async brave_search(args)
   {
     const result = await this.#search({
-      endpoint: 'https://api.search.brave.com/res/v1/web/search',
+      config: this.settings ? await this.settings : this,
       args,
       resultKey: 'web',
     });
@@ -191,7 +196,7 @@ Searching rules:
     };
   }
 
-  async #search({ endpoint, args, resultKey })
+  async #search({ config, args, resultKey })
   {
     const count = Math.min(
       20,
@@ -206,7 +211,8 @@ Searching rules:
     const summary = typeof args.summary === 'boolean' ? args.summary : this.summary;
     const freshness = typeof args.freshness === 'string' ? args.freshness : this.freshness;
 
-    const url = new URL(endpoint);
+    const endpoint = config.url?.trim().replace(/\/+$/, '') || 'https://api.search.brave.com/res/v1';
+    const url = new URL(`${endpoint}/${resultKey}/search`);
     url.searchParams.set('q', args.query);
     url.searchParams.set('count', String(count));
     url.searchParams.set('offset', String(offset));
@@ -228,10 +234,11 @@ Searching rules:
 
     const response = await fetch(url, {
       method: 'GET',
+      redirect: 'error',
       headers: {
         Accept: 'application/json',
         'Accept-Encoding': 'gzip',
-        'X-Subscription-Token': this.apiKey,
+        'X-Subscription-Token': config.apiKey,
       },
     });
 

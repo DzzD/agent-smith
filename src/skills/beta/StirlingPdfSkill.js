@@ -8,18 +8,25 @@ import { AgentUtils } from '../../AgentUtils.js';
 
 export class StirlingPdfSkill extends AgentSkill
 {
+  #apiKey;
+  #settings;
+
   constructor({
     stirlingPdfUrl,
+    apiKey,
+    settings,
   } = {})
   {
     super();
 
-    if (!stirlingPdfUrl?.trim())
+    if (!settings && !stirlingPdfUrl?.trim())
     {
       throw new Error('stirlingPdfUrl is required.');
     }
 
-    this.stirlingPdfUrl = stirlingPdfUrl.replace(/\/+$/, '');
+    this.stirlingPdfUrl = stirlingPdfUrl;
+    this.#apiKey = apiKey?.trim();
+    this.#settings = settings;
     this.id = 'pdf';
     this.description = 'PDF conversion and content extraction skill. Converts office documents such as DOCX, XLSX, PPTX, ODT, ODS and RTF to PDF. Converts PDF pages to PNG, JPEG, GIF or WebP images for screenshots and thumbnails. Extracts PDF content to TXT or RTF and converts PDF documents to Markdown for reading and analysis.';
 
@@ -220,11 +227,6 @@ PDF rules:
     return skill;
   }
 
-  #buildUrl(path)
-  {
-    return `${this.stirlingPdfUrl}${path}`;
-  }
-
   #deriveOutputName(tempFileName, extension)
   {
     return tempFileName.replace(/\.[^.]+$/, '') + '.' + extension;
@@ -232,8 +234,14 @@ PDF rules:
 
   async #postMultipart({ path, files, formFields = [], outputFileName, outputMode = 'temp_file' }, context = {})
   {
+    const config = this.#settings ? await this.#settings : { url: this.stirlingPdfUrl, apiKey: this.#apiKey };
+    const url = config.url?.trim().replace(/\/+$/, '');
+    const apiKey = config.apiKey?.trim();
+    if (!url) throw new Error('stirlingPdfUrl is required.');
     const response = await this.httpSkill.http_post({
-      url: this.#buildUrl(path),
+      url: `${url}${path}`,
+      headers: apiKey ? [{ name: 'X-API-KEY', value: apiKey }] : undefined,
+      redirect: apiKey ? 'error' : undefined,
       bodyMode: 'multipart',
       files: files.map((f) => ({
         fieldName: f.fieldName,

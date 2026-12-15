@@ -9,9 +9,10 @@ import { OpenAIChatCompletion } from '../../net/client/openai/OpenAIChatCompleti
 
 export class OpenAiImageVisionSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model })
+  constructor({ url, apiKey, model, settings })
   {
     super();
+    this.settings = settings;
     this.openAIClient = new OpenAIChatCompletion({
       url,
       apiKey,
@@ -111,7 +112,13 @@ Rules:
       allowBinaryBase64: true,
     }, { ...context, streamId: context.streamId });
 
-    const response = await this.openAIClient.generate({
+    let client = this.openAIClient;
+    if (this.settings)
+    {
+      const { url, apiKey, model } = await this.settings;
+      client = new OpenAIChatCompletion({ url, apiKey, request: { model } });
+    }
+    const response = await client.generate({
       instructions: 'Analyze the provided image and answer the user request briefly, factually, and without making up details. If the user asks for visual style extraction, describe colors, layout, typography, icons, shapes, lighting, composition, and reusable style rules.',
       input: [
         {

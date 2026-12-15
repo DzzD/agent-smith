@@ -5,9 +5,15 @@
  */
 import { AgentUtils } from '../AgentUtils.js';
 import { AgentInput } from '../AgentInput.js';
+import { AgentImage } from '../app/db/models/AgentImage.js';
 
 export class MatrixInput extends AgentInput
 {
+  #messageHandler = message => this.onMessage(message).catch(error =>
+  {
+    console.error('[MatrixInput] Message enqueue error:', error);
+  });
+
   constructor({ matrixClient })
   {
     super({ source: 'matrix' });
@@ -17,14 +23,22 @@ export class MatrixInput extends AgentInput
 
   async start()
   {
-    await this.matrixClient.connect();
-    this.matrixClient.onMessage((message) =>
+    this.matrixClient.onMessage(this.#messageHandler);
+    await this.matrixClient.connect({ getProfileAvatar: async () =>
     {
-      this.onMessage(message).catch((error) =>
-      {
-        console.error('[MatrixInput] Message enqueue error:', error);
-      });
-    });
+      const agentUuid = this.agent?.eventManager?.agentUuid;
+      if (agentUuid) return await new AgentImage().find(agentUuid, 'avatar');
+    } });
+  }
+
+  async stop()
+  {
+    await this.matrixClient.stop();
+  }
+
+  isAvailable()
+  {
+    return !this.matrixClient.settings || Boolean(this.matrixClient.client);
   }
 
   async startTask(streamId)

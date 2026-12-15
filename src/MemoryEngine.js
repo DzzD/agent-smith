@@ -1,6 +1,7 @@
 import { AgentUtils } from './AgentUtils.js';
 import { AgentAgent } from './app/db/models/AgentAgent.js';
 import { AgentMemory } from './app/db/models/AgentMemory.js';
+import { OpenAIChatCompletion } from './net/client/openai/OpenAIChatCompletion.js';
 
 export class MemoryEngine
 {
@@ -62,12 +63,14 @@ export class MemoryEngine
   #recallCache = new Map();
   #recallRevision;
   #recallWorker = null;
+  #embeddingSignature;
   #consolidationJobs = new Set();
 
   constructor({
     llm, estimateTokens, maxRetentionMs, maxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens, agentUuid = null,
     mediumMaxRetentionMs = 30 * 86400000, mediumMaxTokens = maxTokens, agent = null, embeddingClient = null,
     recallMaxRecentMessages = 6, recallMaxTokens = maxTokens, recallCacheMaxEntries = 100, recallResultLimit = 5, recallMinimumScore = 0.45,
+    settings = null,
   })
   {
     if (!Number.isSafeInteger(maxRetentionMs) || maxRetentionMs <= 0)
@@ -120,6 +123,7 @@ export class MemoryEngine
     this.agent = agent;
     this.agentUuid = agentUuid;
     this.embeddingClient = embeddingClient;
+    this.settings = settings;
     this.recallMaxRecentMessages = recallMaxRecentMessages;
     this.recallMaxTokens = recallMaxTokens;
     this.recallCacheMaxEntries = recallCacheMaxEntries;
@@ -135,9 +139,42 @@ export class MemoryEngine
     };
   }
 
-  #generate(messages, signal)
+  async #generate(messages, signal)
   {
-    return this.llm.generate({ ...this.getModelCallOptions(), messages, response_format: { type: 'json_object' }, signal });
+    let llm = this.llm;
+    if (this.settings)
+    {
+      const { model } = this.settings.client;
+      const [url, apiKey] = await Promise.all([model.url, model.apiKey]);
+      llm = new OpenAIChatCompletion({ url, apiKey, request: this.llm.request, logPrompt: this.llm.logPrompt });
+    }
+    return await llm.generate({ ...this.getModelCallOptions(), messages, response_format: { type: 'json_object' }, signal });
+  }
+
+  async #refreshMemoryLimits()
+  {
+    if (!this.settings) return;
+    const state = await this.settings.refreshRuntime();
+    this.maxRetentionMs = state.memoryMaxRetentionMs;
+    this.maxTokens = state.memoryMaxTokens;
+    this.mediumMaxRetentionMs = state.mediumMemoryMaxRetentionMs;
+    this.mediumMaxTokens = state.mediumMemoryMaxTokens;
+    this.recallMaxRecentMessages = state.memoryRecallMaxRecentMessages;
+    this.recallMaxTokens = state.memoryRecallMaxTokens;
+    this.recallCacheMaxEntries = state.memoryRecallCacheMaxEntries;
+    this.recallResultLimit = state.memoryRecallResultLimit;
+    this.recallMinimumScore = state.memoryRecallMinimumScore;
+    while (this.#recallCache.size > this.recallCacheMaxEntries)
+    {
+      this.#recallCache.delete(this.#recallCache.keys().next().value);
+    }
+  }
+
+  async #readEmbeddingClient()
+  {
+    if (!this.settings) return this.embeddingClient;
+    const { client } = await this.agent.skills.get('AgentContextSkill').readEmbeddingSettings();
+    return client;
   }
 
   async start({ reset = false } = {})
@@ -274,14 +311,16 @@ export class MemoryEngine
     }
     if (!prepared.length) return;
 
-    const { embeddings } = await this.embeddingClient.createEmbeddings({ input: prepared.map(({ description }) => description), signal });
+    const embeddingClient = await this.#readEmbeddingClient();
+    if (!embeddingClient) return;
+    const { embeddings } = await embeddingClient.createEmbeddings({ input: prepared.map(({ description }) => description), signal });
     if (embeddings.length !== prepared.length || embeddings.some(vector => !Array.isArray(vector) || !vector.length || !vector.every(Number.isFinite)))
     {
       throw new Error('Long-term memory consolidation requires valid description embeddings.');
     }
     signal.throwIfAborted();
     const replacements = await AgentMemory.consolidate(this.agentUuid, references, prepared.map((merge, index) => ({
-      ...merge, descriptionEmbedding: embeddings[index], embeddingModel: this.embeddingClient.model,
+      ...merge, descriptionEmbedding: embeddings[index], embeddingModel: embeddingClient.model,
     })));
     if (!replacements) return;
 
@@ -319,7 +358,7 @@ export class MemoryEngine
 
   scheduleRecall(event, recentEvents)
   {
-    if (!this.agentUuid || !this.embeddingClient) return;
+    if (!this.agentUuid || (!this.settings && !this.embeddingClient)) return;
     const key = JSON.stringify([event.channel, event.stream]);
     if (!this.#recallStreams.has(key)) this.#recallStreams.set(key, { keywords: new Map(), references: new Map(), block: undefined });
     const request = { event, recentEvents };
@@ -360,6 +399,21 @@ export class MemoryEngine
 
   async #recall(request, state, signal)
   {
+    await this.#refreshMemoryLimits();
+    const embeddingClient = await this.#readEmbeddingClient();
+    if (!embeddingClient || signal.aborted || state.request !== request) return;
+    const signature = JSON.stringify([embeddingClient.url, embeddingClient.model, this.recallMinimumScore, this.recallResultLimit]);
+    if (signature !== this.#embeddingSignature)
+    {
+      this.#embeddingSignature = signature;
+      this.#recallCache.clear();
+      for (const stream of this.#recallStreams.values())
+      {
+        stream.keywords.clear();
+        stream.references.clear();
+        this.#refreshRecallBlock(stream);
+      }
+    }
     const { event, recentEvents } = request;
     const includesMessage = event.type === 'input_message';
     const limit = this.recallMaxRecentMessages - Number(includesMessage);
@@ -399,7 +453,7 @@ export class MemoryEngine
       active.set(key, state.keywords.get(key) ?? phrase);
       if (state.keywords.has(key)) continue;
 
-      const results = await this.#searchRecall(key, phrase, revision, signal);
+      const results = await this.#searchRecall(key, phrase, revision, signal, embeddingClient);
       if (signal.aborted || state.request !== request || revision !== AgentMemory.getSearchRevision(this.agentUuid)) return;
       recalled.push(...[...results].reverse());
     }
@@ -415,15 +469,15 @@ export class MemoryEngine
     this.#refreshRecallBlock(state);
   }
 
-  async #searchRecall(key, query, revision, signal)
+  async #searchRecall(key, query, revision, signal, embeddingClient)
   {
     if (this.#recallCache.has(key)) return this.#recallCache.get(key);
 
-    const { embeddings: [embedding] } = await this.embeddingClient.createEmbeddings({ input: [query], signal });
+    const { embeddings: [embedding] } = await embeddingClient.createEmbeddings({ input: [query], signal });
     signal.throwIfAborted();
     const results = [];
     for await (const result of AgentMemory.searchMemories({
-      mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: this.agentUuid, query, embedding, embeddingModel: this.embeddingClient.model,
+      mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: this.agentUuid, query, embedding, embeddingModel: embeddingClient.model,
       minimumScore: this.recallMinimumScore, limit: this.recallResultLimit,
     }))
     {
@@ -467,7 +521,7 @@ export class MemoryEngine
   async enqueueLegacyMemories({ limit = 100 } = {})
   {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('limit must be a positive integer.');
-    if (!this.agentUuid || !this.embeddingClient) throw new Error('Memory reindexing requires an agent and an embedding client.');
+    if (!this.agentUuid || !await this.#readEmbeddingClient()) throw new Error('Memory reindexing requires an agent and an embedding client.');
 
     const memories = new AgentMemory();
     let queued = 0;
@@ -520,7 +574,8 @@ export class MemoryEngine
 
   async #storeLongTermMemory(request, signal)
   {
-    const { fact, memoryUid, replaceMemoryUids, files, embeddingClient = this.embeddingClient } = request;
+    const { fact, memoryUid, replaceMemoryUids, files } = request;
+    const embeddingClient = request.embeddingClient ?? await this.#readEmbeddingClient();
     if (!this.agentUuid || !embeddingClient) throw new Error('Long-term memory storage requires an agent and an embedding client.');
 
     let { title, content, streamUuid = null } = request;
@@ -655,6 +710,7 @@ export class MemoryEngine
 
   async #processEvent({ event, recentEvents }, signal)
   {
+    await this.#refreshMemoryLimits();
     let history = [];
     if (this.maxRecentEvents > 0)
     {

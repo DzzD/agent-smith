@@ -1,0 +1,53 @@
+[data-appcore-class~="components.login.login-screen"]
+{
+    position: static;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-columns: minmax(260px, .8fr) minmax(320px, 1.2fr);
+    padding: 0;
+    background: var(--color-background);
+}
+
+[data-appcore-class~="components.login.login-screen"] .login-brand
+{
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: clamp(30px, 7vw, 100px);
+    color: white;
+    background: var(--admin-sidebar);
+}
+
+[data-appcore-class~="components.login.login-screen"] .login-brand small
+{
+    display: block;
+    color: #aab5ae;
+}
+
+[data-appcore-class~="components.login.login-screen"] .login-panel
+{
+    display: grid;
+    gap: 18px;
+    width: min(420px, calc(100% - 40px));
+    margin: auto;
+}
+
+[data-appcore-class~="components.login.login-screen"] .login-panel h1
+{
+    margin: 0 0 12px;
+    font-size: clamp(1.7rem, 3vw, 2.8rem);
+}
+
+@media (max-width: 760px)
+{
+    [data-appcore-class~="components.login.login-screen"]
+    {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    [data-appcore-class~="components.login.login-screen"] .login-brand
+    {
+        padding: 24px;
+    }
+}

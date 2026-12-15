@@ -4,6 +4,8 @@
  * Licensed under the MIT License.
  */
 export { Agent } from './Agent.js';
+export { AgentConfig } from './AgentConfig.js';
+export { AgentSetting } from './AgentSetting.js';
 export { AgentEventManager } from './AgentEventManager.js';
 export { AgentInput } from './AgentInput.js';
 export { AgentSkill } from './AgentSkill.js';

@@ -272,6 +272,18 @@ class DatabaseMigration
 
                 await client.query('BEGIN');
 
+                if (migration.fileName === '028-global-config-defaults.sql')
+                {
+                    const { AgentConfig } = await import('../src/AgentConfig.js');
+                    const { parse } = await import('dotenv');
+                    const importFile = process.env.AGENT_CONFIG_IMPORT_FILE;
+                    const env = importFile ? { ...process.env, ...parse(await readFile(importFile)) } : process.env;
+                    const settings = Object.fromEntries(AgentConfig.importSettings(env, { legacyKeys: true })
+                        .filter(({ key, value }) => value !== undefined && !AgentConfig.isAgentOnly(key))
+                        .map(({ key, value }) => [key, value]));
+                    await client.query("SELECT set_config('agent_smith.global_config_import', $1, true)", [JSON.stringify(settings)]);
+                }
+
                 for (const statement of statements)
                 {
                     await client.query(statement);

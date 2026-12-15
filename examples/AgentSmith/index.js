@@ -5,4 +5,4 @@
  */
 import { AgentSmith } from './AgentSmith.js';
 
-await new AgentSmith().start();
+await (await AgentSmith.create()).start();

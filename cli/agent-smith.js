@@ -6,6 +6,8 @@ import { AgentListCommand } from './commands/agent/AgentListCommand.js';
 import { AgentShowCommand } from './commands/agent/AgentShowCommand.js';
 import { AgentAddCommand } from './commands/agent/AgentAddCommand.js';
 import { AgentUpdateCommand } from './commands/agent/AgentUpdateCommand.js';
+import { AgentImportConfigCommand } from './commands/agent/AgentImportConfigCommand.js';
+import { AdminAddUserCommand } from './commands/admin/AdminAddUserCommand.js';
 import { AccountCommand } from './commands/agent/AccountCommand.js';
 import { MemoryReembedCommand } from './commands/memory/MemoryReembedCommand.js';
 import { EventReembedCommand } from './commands/event/EventReembedCommand.js';
@@ -14,11 +16,13 @@ class AgentSmithCli
 {
   static #printUsage()
   {
-    console.log('Usage: agent-smith agent <list|show|add|update> [options]');
+    console.log('Usage: agent-smith agent <list|show|add|update|import-config> [options]');
     console.log('  agent-smith agent list');
     console.log('  agent-smith agent show --uid smith');
     console.log('  agent-smith agent add --uid smith --name "Agent Smith"');
     console.log('  agent-smith agent update --uid smith --name "New name"');
+    console.log('  agent-smith agent import-config --uid smith [--file <.env>]');
+    console.log('  agent-smith admin add-user --login <login> (password from stdin)');
     console.log('  agent-smith account <add|list|set-name|grant|revoke|rotate-token|revoke-token> --agent <uid> [--login <login>] [--fullname <name>] [--permission <permission>]');
     console.log('  agent-smith memory reembed [--from-model <model>]');
     console.log('  agent-smith event reembed [--from-model <model>] [--max-rpm <requests>] [--batch <size>]');
@@ -26,6 +30,7 @@ class AgentSmithCli
 
   static #resolveCommand(group, action)
   {
+    if (group === 'admin') return action === 'add-user' ? AdminAddUserCommand : null;
     if (group === 'account')
     {
       return ['add', 'list', 'set-name', 'grant', 'revoke', 'rotate-token', 'revoke-token'].includes(action) ? AccountCommand : null;
@@ -50,18 +55,19 @@ class AgentSmithCli
       show: AgentShowCommand,
       add: AgentAddCommand,
       update: AgentUpdateCommand,
+      'import-config': AgentImportConfigCommand,
     }[action] ?? null;
   }
 
   static #configureDatabase()
   {
-    dotenv.config({ path: fileURLToPath(new URL('../examples/.env', import.meta.url)), quiet: true });
+    dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)), quiet: true });
     const env = process.env;
     const database = String(env.AGENT_PG_DB ?? '').trim();
 
     if (!database)
     {
-      throw new Error('Missing PostgreSQL configuration in environment variables or examples/.env.');
+      throw new Error('Missing PostgreSQL configuration in environment variables or the root .env.');
     }
 
     DbManager.addDatabase({

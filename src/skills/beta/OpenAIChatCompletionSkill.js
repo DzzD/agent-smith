@@ -9,9 +9,10 @@ import { OpenAIChatCompletion } from '../../net/client/openai/OpenAIChatCompleti
 
 export class OpenAiChatCompletionSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model })
+  constructor({ url, apiKey, model, settings })
   {
     super();
+    this.settings = settings;
     this.openAIClient = new OpenAIChatCompletion({
       url,
       apiKey,
@@ -192,7 +193,13 @@ export class OpenAiChatCompletionSkill extends AgentSkill
       ? args.instructions
       : 'You are a delegated text-processing assistant. Answer briefly, factually, and only from the provided task and input documents. If information is missing, say it explicitly without guessing.';
 
-    const response = await this.openAIClient.generate({
+    let client = this.openAIClient;
+    if (this.settings)
+    {
+      const { url, apiKey, model } = await this.settings;
+      client = new OpenAIChatCompletion({ url, apiKey, request: { model } });
+    }
+    const response = await client.generate({
       instructions,
       input: promptSections.join('\n\n'),
     });

@@ -3,11 +3,10 @@
  * Copyright (c) 2026 Bruno Augier (DzzD).
  * Licensed under the MIT License.
  */
-import dotenv from 'dotenv';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Agent } from 'agent-smith';
+import { Agent, AgentSetting } from 'agent-smith';
+import { AgentAgent } from '../../src/app/db/models/AgentAgent.js';
 import { MatrixInput } from 'agent-smith/inputs/MatrixInput';
 import { BrowserExtensionInput } from 'agent-smith/inputs/BrowserExtensionInput';
 import { CalendarInput } from 'agent-smith/inputs/CalendarInput';
@@ -48,29 +47,6 @@ export class AgentSmith extends Agent
   static #assetsDirectory = path.resolve(AgentSmith.#dirname, '../assets');
   static #sandboxJavascriptDirectory = fileURLToPath(new URL('../../SandboxJavascript/', import.meta.url));
 
-  static
-  {
-    const sharedEnvPath = fileURLToPath(new URL('../.env', import.meta.url));
-    const localEnvPath = fileURLToPath(new URL('./.env', import.meta.url));
-
-    if (fs.existsSync(sharedEnvPath))
-    {
-      dotenv.config({ path: sharedEnvPath });
-    }
-
-    if (fs.existsSync(localEnvPath))
-    {
-      dotenv.config({ path: localEnvPath, override: true });
-    }
-  }
-
-  static #readSizeSetting(value)
-  {
-    const setting = value?.trim();
-    if (!setting) return undefined;
-    return setting.endsWith('%') ? setting : Number(setting);
-  }
-
   get profilePrompt()
   {
     return `
@@ -102,83 +78,39 @@ export class AgentSmith extends Agent
     `;
   }
 
-  constructor()
+  static async create(startup = new AgentSetting({
+    files: ['../../.env', '../.env'].map(file => fileURLToPath(new URL(file, import.meta.url))),
+    localFile: fileURLToPath(new URL('./.env', import.meta.url)),
+  }))
   {
-    const env = process.env;
-    super({
-      agentUid: env.SMITH_AGENT_UID || 'smith',
-      name: env.SMITH_AGENT_NAME || 'Agent Smith',
-      timeZone: env.AGENT_TIME_ZONE?.trim() || undefined,
-      openAIUrl: env.AGENT_OPENAI_URL,
-      openAIKey: env.AGENT_OPENAI_KEY,
-      openAIModel: env.AGENT_OPENAI_MODEL,
-      openAIStream: env.AGENT_OPENAI_STREAM === 'true',
-      embeddingUrl: env.SKILL_EMBEDDING_OPENAI_URL,
-      embeddingKey: env.SKILL_EMBEDDING_OPENAI_KEY,
-      embeddingModel: env.SKILL_EMBEDDING_OPENAI_MODEL,
-      maxContextSize: env.AGENT_OPENAI_MAX_CONTEXT_LENGTH,
-      readingToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_READING_TOOL_MAX_SIZE),
-      inlineToolMaxSize: AgentSmith.#readSizeSetting(env.AGENT_INLINE_TOOL_MAX_SIZE),
-      eventMaxSize: AgentSmith.#readSizeSetting(env.AGENT_EVENT_MAX_SIZE),
-      memoryMaxRetentionMs: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_RETENTION_MS),
-      memoryMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_MAX_TOKENS),
-      mediumMemoryMaxRetentionMs: AgentSmith.#readSizeSetting(env.AGENT_MEDIUM_MEMORY_MAX_RETENTION_MS),
-      mediumMemoryMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEDIUM_MEMORY_MAX_TOKENS),
-      memoryRecallMaxTokens: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_RECALL_MAX_TOKENS),
-      memoryRecallMaxRecentMessages: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_RECALL_MAX_RECENT_MESSAGES),
-      memoryRecallCacheMaxEntries: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_RECALL_CACHE_MAX_ENTRIES),
-      memoryRecallResultLimit: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_RECALL_RESULT_LIMIT),
-      memoryRecallMinimumScore: AgentSmith.#readSizeSetting(env.AGENT_MEMORY_RECALL_MINIMUM_SCORE),
-      httpHost: env.AGENT_HTTP_HOST || undefined,
-      httpPort: env.AGENT_HTTP_PORT ? Number(env.AGENT_HTTP_PORT) : undefined,
-    });
+    const { database, uid = 'smith', uuid = null } = startup.bootstrap;
+    DbManager.addDatabase({ ...database, name: 'agent_smith' });
+    const identity = await new AgentAgent().findIdentity({ uid, uuid });
+    if (!identity) throw new Error(`Unknown agent: ${uuid ?? uid}. Add it with the Agent Smith CLI first.`);
+    const settings = await startup.forAgent(identity.uuid).prepare({ uid: identity.uid, name: identity.name || 'Agent Smith' });
+    return new AgentSmith(settings);
+  }
 
-    DbManager.addDatabase({
-      name: env.AGENT_PG_DB,
-      host: env.AGENT_PG_HOST,
-      port: Number(env.AGENT_PG_PORT),
-      database: env.AGENT_PG_DB,
-      user: env.AGENT_PG_USER,
-      password: env.AGENT_PG_PASSWORD,
-      poolSize: Number(env.AGENT_PG_POOL_SIZE),
-    });
+  constructor(settings)
+  {
+    super(settings);
 
     const matrixClient = new MatrixClient({
-      matrixServerUrl: env.SKILL_MATRIX_HOMESERVER_URL,
-      username: env.SKILL_MATRIX_USERNAME,
-      password: env.SKILL_MATRIX_PASSWORD,
-      accessToken: env.SKILL_MATRIX_ACCESS_TOKEN,
-      deviceId: env.SKILL_MATRIX_DEVICE_ID,
-      storagePath: path.resolve(AgentSmith.#dirname, env.SKILL_MATRIX_STORAGE_PATH),
+      settings: settings.skill.matrix,
+      settingsDirectory: AgentSmith.#dirname,
     });
-
-
     this.registerInput(new MatrixInput({ matrixClient }));
+    this.registerSkill(new MatrixSkill({ matrixClient, hideProfile: true }));
 
-    if (env.SMITH_BROWSER_EXTENSION_ENABLED === 'true')
-    {
-      const browserExtensionInput = new BrowserExtensionInput();
-      this.registerInput(browserExtensionInput);
-      this.registerHttpService(browserExtensionInput.createHttpService());
-      this.registerSkill(new BrowserExtensionSkill({ browserExtensionInput }));
-    }
+    const browserExtensionInput = new BrowserExtensionInput({ settings: settings.agent });
+    this.registerInput(browserExtensionInput);
+    this.registerHttpService(browserExtensionInput.createHttpService());
+    this.registerSkill(new BrowserExtensionSkill({ browserExtensionInput }));
 
-    const webChatApiUrl = String(env.SKILL_WEBCHAT_UPSTREAM_API_URL ?? '').trim();
-    if (webChatApiUrl && env.SKILL_WEBCHAT_LOGIN && env.SKILL_WEBCHAT_PASSWORD)
-    {
-      const webChatClient = new WebChatClient({
-        apiBaseUrl: webChatApiUrl,
-        login: env.SKILL_WEBCHAT_LOGIN,
-        password: env.SKILL_WEBCHAT_PASSWORD,
-        maxBodySizeBytes: Number(env.SKILL_WEBCHAT_MAX_BODY_SIZE_BYTES ?? (25 * 1024 * 1024)),
-      });
+    const webChatClient = new WebChatClient({ settings: settings.skill.webChat });
+    this.registerInput(new WebChatInput({ webChatClient }));
+    this.registerSkill(new WebChatSkill({ webChatClient }));
 
-      this.registerInput(new WebChatInput({ webChatClient }));
-      this.registerSkill(new WebChatSkill({ webChatClient }));
-    }
-
-    /* Register MatrixSkill */
-    this.registerSkill(new MatrixSkill({ matrixClient, autoAcceptInvites: env.SKILL_MATRIX_AUTO_ACCEPT_INVITES === 'true', hideProfile: true }));
 
     const calendarInput = new CalendarInput();
     this.registerInput(calendarInput);
@@ -195,115 +127,97 @@ export class AgentSmith extends Agent
     const tempFileManager = new TempFileManagerSkill();
     this.registerSkill(tempFileManager);
 
-    this.registerSkill(new MemorySkill({
-      url: env.SKILL_EMBEDDING_OPENAI_URL,
-      apiKey: env.SKILL_EMBEDDING_OPENAI_KEY,
-      model: env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small',
-    }));
+    this.registerSkill(new MemorySkill({ settings: settings.skill.memory }));
 
     /* Register utility skills */
     this.registerSkill(new HttpSkill(), { loadOnDemand: true });
 
-    if (env.SUPADATA_API_KEY)
-    {
-      this.registerSkill(new YoutubeSkill({ apiKey: env.SUPADATA_API_KEY }), { loadOnDemand: true });
-    }
-
-    this.registerSkill(new BraveSearchSkill({
-      apiKey: env.BRAVE_SEARCH_API_KEY,
-    }), { loadOnDemand: true });
+    this.registerSkill(new YoutubeSkill({ settings: settings.skill.youtube }), { loadOnDemand: true });
+    this.registerSkill(new BraveSearchSkill({ settings: settings.skill.braveSearch }), { loadOnDemand: true });
 
     this.registerSkill(new ZipSkill(), { loadOnDemand: true });
 
     this.registerSkill(new JavaScriptSandboxSkill({ sandboxJavascriptDirectory: AgentSmith.#sandboxJavascriptDirectory }), { loadOnDemand: true });
 
     /* Register document skills */
-    this.registerSkill(new StirlingPdfSkill({ stirlingPdfUrl: env.STIRLING_PDF_SERVER_URL }), { loadOnDemand: true });
+    this.registerSkill(new StirlingPdfSkill({ settings: settings.skill.stirlingPdf }), { loadOnDemand: true });
 
     this.registerSkill(new GenerateDocxSkill(), { loadOnDemand: true });
 
     this.registerSkill(new ReadOfficeSkill(), { loadOnDemand: true });
 
     /* Register diagram and image skills */
-    this.registerSkill(new KrokiDiagramSkill({ endpoint: env.KROKI_SERVER_URL }), { loadOnDemand: true });
+    this.registerSkill(new KrokiDiagramSkill({ settings: settings.skill.kroki }), { loadOnDemand: true });
 
-    this.registerSkill(new OpenAiImageVisionSkill({
-      url: env.SKILL_VISION_OPENAI_URL,
-      apiKey: env.SKILL_VISION_OPENAI_KEY,
-      model: env.SKILL_VISION_OPENAI_MODEL,
-    }), { loadOnDemand: true });
+    this.registerSkill(new OpenAiImageVisionSkill({ settings: settings.skill.vision }), { loadOnDemand: true });
 
-    this.registerSkill(new MistralOcrSkill({
-      url: env.SKILL_MISTRAL_OCR_URL,
-      apiKey: env.SKILL_MISTRAL_OCR_KEY,
-      model: env.SKILL_MISTRAL_OCR_MODEL ?? 'mistral-ocr-latest',
-    }), { loadOnDemand: true });
+    this.registerSkill(new MistralOcrSkill({ settings: settings.skill.ocr }), { loadOnDemand: true });
 
-    this.registerSkill(new OpenAiImageSkill({
-      url: env.SKILL_IMAGE_OPENAI_URL,
-      apiKey: env.SKILL_IMAGE_OPENAI_KEY,
-      model: env.SKILL_IMAGE_OPENAI_MODEL,
-    }), { loadOnDemand: true });
+    this.registerSkill(new OpenAiImageSkill({ settings: settings.skill.image }), { loadOnDemand: true });
 
     /* Register audio skills */
-    this.registerSkill(new OpenAiAudioTranscribeSkill({
-      url: env.SKILL_AUDIO_OPENAI_URL,
-      apiKey: env.SKILL_AUDIO_OPENAI_KEY,
-      model: env.SKILL_AUDIO_OPENAI_MODEL,
-    }), { loadOnDemand: true });
+    this.registerSkill(new OpenAiAudioTranscribeSkill({ settings: settings.skill.audio }), { loadOnDemand: true });
 
     /* Register text delegation skill */
-    this.registerSkill(new OpenAiChatCompletionSkill({
-      url: env.SKILL_TEXT_OPENAI_URL ?? env.AGENT_OPENAI_URL,
-      apiKey: env.SKILL_TEXT_OPENAI_KEY ?? env.AGENT_OPENAI_KEY,
-      model: env.SKILL_TEXT_OPENAI_MODEL ?? env.AGENT_OPENAI_MODEL,
-    }), { loadOnDemand: true });
+    this.registerSkill(new OpenAiChatCompletionSkill({ settings: settings.skill.chatCompletion }), { loadOnDemand: true });
 
-    this.registerSkill(new OpenAiEmbeddingSkill({
-      url: env.SKILL_EMBEDDING_OPENAI_URL,
-      apiKey: env.SKILL_EMBEDDING_OPENAI_KEY,
-      model: env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small',
-    }), { loadOnDemand: true });
+    this.registerSkill(new OpenAiEmbeddingSkill({ settings: settings.skill.embedding }), { loadOnDemand: true });
 
     /* Register OpenAIClientSkill */
     const openAIClientSkill = new OpenAIClientSkill();
 
     openAIClientSkill.registerServer('labo', {
       description: 'LABO LiteLLM source.',
-      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_LABO,
-      url: env.OPEAN_AI_CHAT_SERVER_URL_LABO,
+      settings: settings.skill.openAIChat.labo,
     });
-
-    openAIClientSkill.registerServer('openai', {
-      description: 'OpenAI official source.',
-      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_OPENAI,
-      url: 'https://api.openai.com/',
-    });
-
-    openAIClientSkill.registerServer('lmstudio', {
-      description: 'Local LM Studio source.',
-      apiKey: env.OPEAN_AI_CHAT_SERVER_KEY_LMSTUDIO,
-      url: 'http://127.0.0.1:1234/',
-    });
-
     openAIClientSkill.registerModel('labo', 'deepseek-v4-flash-mm', {
       description: 'Fast model hosted on LABO LiteLLM.',
       endpoints: ['chatCompletion'],
     });
 
+    openAIClientSkill.registerServer('openai', {
+      description: 'OpenAI official source.',
+      url: 'https://api.openai.com/',
+      settings: settings.skill.openAIChat.openAI,
+    });
     openAIClientSkill.registerModel('openai', 'gpt-5.4-mini', {
       description: 'Balanced OpenAI model for general tasks.',
       endpoints: ['chatCompletion', 'imageGenerate', 'imageEdit', 'audioTranscription'],
     });
-
-    openAIClientSkill.registerModel('openai', env.SKILL_EMBEDDING_OPENAI_MODEL ?? 'text-embedding-3-small', {
-      description: 'OpenAI embedding model.',
+    openAIClientSkill.registerModel('openai', 'embedding', {
+      description: 'Configured OpenAI embedding model.',
       endpoints: ['embedding'],
+      settings: settings.skill.embedding,
     });
 
+    openAIClientSkill.registerServer('lmstudio', {
+      description: 'Local LM Studio source.',
+      url: 'http://127.0.0.1:1234/',
+      settings: settings.skill.openAIChat.lmStudio,
+    });
     openAIClientSkill.registerModel('lmstudio', 'qwen3.5-4b', {
       description: 'Local LM Studio model for offline or dev usage.',
       endpoints: ['chatCompletion'],
+    });
+
+    openAIClientSkill.registerServer('mistral', {
+      description: 'Mistral model server.',
+      settings: settings.skill.openAIChat.mistral,
+    });
+    openAIClientSkill.registerServer('mammouth', {
+      description: 'Mammouth model server.',
+      url: 'https://api.mammouth.ai/',
+      settings: settings.skill.openAIChat.mammouth,
+    });
+    openAIClientSkill.registerServer('deepseek', {
+      description: 'DeepSeek model server.',
+      url: 'https://api.deepseek.com/',
+      settings: settings.skill.openAIChat.deepSeek,
+    });
+    openAIClientSkill.registerServer('runpod', {
+      description: 'RunPod model server.',
+      apiKey: 'none',
+      settings: settings.skill.openAIChat.runPod,
     });
 
     this.registerSkill(openAIClientSkill, { loadOnDemand: true });

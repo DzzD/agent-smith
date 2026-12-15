@@ -10,9 +10,10 @@ import { OpenAIImageEdit } from '../../net/client/openai/OpenAIImageEdit.js';
 
 export class OpenAiImageSkill extends AgentSkill
 {
-  constructor({ url, apiKey, model })
+  constructor({ url, apiKey, model, settings })
   {
     super();
+    this.settings = settings;
 
     this.imageGenerateClient = new OpenAIImageGenerate({
       url,
@@ -202,12 +203,13 @@ export class OpenAiImageSkill extends AgentSkill
       args.outputMimeType === 'image/webp' ? 'webp' :
       'png';
 
-    if (!this.imageGenerateClient?.generateImage)
+    const client = this.settings ? new OpenAIImageGenerate(await this.settings) : this.imageGenerateClient;
+    if (!client?.generateImage)
     {
       throw new Error('OpenAiImageSkill is missing imageGenerateClient.generateImage');
     }
 
-    const response = await this.imageGenerateClient.generateImage({
+    const response = await client.generateImage({
       prompt: args.prompt,
       size: args.size?.trim() || null,
       output_format: outputFormat,
@@ -334,12 +336,13 @@ export class OpenAiImageSkill extends AgentSkill
       editArgs.size = args.size;
     }
 
-    if (!this.imageEditClient?.editImage)
+    const client = this.settings ? new OpenAIImageEdit(await this.settings) : this.imageEditClient;
+    if (!client?.editImage)
     {
       throw new Error('OpenAiImageSkill is missing imageEditClient.editImage');
     }
 
-    const response = await this.imageEditClient.editImage(editArgs);
+    const response = await client.editImage(editArgs);
     const buffer = response.imageBuffer;
 
     if ((await tempFileManager.getFiles(context.streamId, context)).has(args.outputTempFileName))

@@ -762,8 +762,10 @@ Supports multiple servers with per-server and per-model configuration.`
     const streamServers = this._getStreamServers(streamId);
     const servers = [];
 
-    for (const [serverName, serverConfig] of streamServers.entries())
+    for (const serverName of streamServers.keys())
     {
+      const serverConfig = await this._readServerConfig(serverName, streamId, false);
+      if (!serverConfig) continue;
       servers.push({
         server: serverName,
         url: serverConfig.url ?? null,
@@ -789,14 +791,16 @@ Supports multiple servers with per-server and per-model configuration.`
     const endpointFilter = args.endpoint == null ? null : this._normalizeEndpoint(args.endpoint, 'endpoint');
     const models = [];
 
-    for (const [serverName, serverConfig] of streamServers.entries())
+    for (const serverName of streamServers.keys())
     {
       if (serverFilter && serverName !== serverFilter)
       {
         continue;
       }
 
-      for (const [modelId, modelConfig] of (serverConfig.models ?? new Map()).entries())
+      const serverConfig = await this._readServerConfig(serverName, streamId, false);
+      if (!serverConfig) continue;
+      for (const modelConfig of (serverConfig.models ?? new Map()).values())
       {
         if (endpointFilter && !modelConfig.endpoints.includes(endpointFilter))
         {
@@ -805,7 +809,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
         models.push({
           server: serverName,
-          modelId,
+          modelId: modelConfig.settings ? await modelConfig.settings.model : modelConfig.modelId,
           name: modelConfig.name,
           endpoints: [...modelConfig.endpoints],
           url: serverConfig.url ?? null,
@@ -825,10 +829,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_chat_completion(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.chatCompletion, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -954,10 +958,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_response(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.response, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1066,10 +1070,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_embedding(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.embedding, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1136,10 +1140,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_image_generate(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageGenerate, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1201,10 +1205,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_image_edit(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.imageEdit, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1346,10 +1350,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_audio_speech(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioSpeech, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1438,10 +1442,10 @@ Supports multiple servers with per-server and per-model configuration.`
   async open_ai_call_audio_transcription(args, context = {})
   {
     const streamId = this._resolveStreamId(context.streamId);
-    const modelConfig = this._getModelConfigByPublicName(args.model, streamId);
+    const modelConfig = await this._getModelConfigByPublicName(args.model, streamId);
     this._assertModelSupportsEndpoint(modelConfig, OpenAIClientSkill.#OPEN_AI_ENDPOINTS.audioTranscription, args.model);
 
-    const serverConfig = this._getServerConfig(modelConfig.server, streamId);
+    const serverConfig = await this._readServerConfig(modelConfig.server, streamId);
     const endpointRequest = this._resolveEndpointRequest(
       serverConfig.config,
       modelConfig.config,
@@ -1518,7 +1522,7 @@ Supports multiple servers with per-server and per-model configuration.`
 
   async _loadServerModelCatalog(server, streamId, endpoint = '/v1/models')
   {
-    const serverConfig = this._getServerConfig(server, streamId);
+    const serverConfig = await this._readServerConfig(server, streamId);
 
     if (!String(serverConfig.url ?? '').trim())
     {
@@ -1618,8 +1622,8 @@ Supports multiple servers with per-server and per-model configuration.`
   {
     const normalizedStreamId = this._resolveStreamId(streamId);
     const normalizedServer = AgentUtils.normalizeRequiredString(name, 'server');
-    const normalizedUrl = AgentUtils.normalizeRequiredString(config.url, 'url');
-    const normalizedApiKey = AgentUtils.normalizeRequiredString(config.apiKey, 'apiKey');
+    const normalizedUrl = config.settings && !config.url ? null : AgentUtils.normalizeRequiredString(config.url, 'url');
+    const normalizedApiKey = config.settings && !config.apiKey ? null : AgentUtils.normalizeRequiredString(config.apiKey, 'apiKey');
 
     const serverConfig = this._upsertServerConfig(normalizedServer, {
       ...config,
@@ -1658,6 +1662,7 @@ Supports multiple servers with per-server and per-model configuration.`
     const modelConfig = {
       server: normalizedServer,
       modelId: normalizedModelId,
+      settings: config.settings,
       get name()
       {
         return `${this.server}-${this.modelId}`;
@@ -1744,6 +1749,7 @@ Supports multiple servers with per-server and per-model configuration.`
         clonedModels.set(modelId, {
           server: serverName,
           modelId: modelConfig.modelId,
+          settings: modelConfig.settings,
           get name()
           {
             return `${this.server}-${this.modelId}`;
@@ -1757,6 +1763,7 @@ Supports multiple servers with per-server and per-model configuration.`
       clonedServers.set(serverName, {
         url: serverConfig.url ?? null,
         apiKey: serverConfig.apiKey ?? null,
+        settings: serverConfig.settings,
         description: serverConfig.description ?? null,
         config: this._normalizeEndpointConfig(serverConfig.config),
         models: clonedModels,
@@ -1785,6 +1792,7 @@ Supports multiple servers with per-server and per-model configuration.`
     const nextConfig = {
       url: normalizedUrl || null,
       apiKey: normalizedApiKey ? normalizedApiKey : currentConfig.apiKey,
+      settings: config.settings ?? currentConfig.settings,
       description: config.description !== undefined ? config.description : currentConfig.description,
       config: config.config !== undefined ? this._normalizeEndpointConfig(config.config) : this._normalizeEndpointConfig(currentConfig.config),
       models: currentConfig.models ?? new Map(),
@@ -1885,7 +1893,7 @@ Supports multiple servers with per-server and per-model configuration.`
     return serverConfig;
   }
 
-  _getModelConfigByPublicName(publicModelName, streamId = Agent.GLOBAL_STREAM_ID)
+  async _getModelConfigByPublicName(publicModelName, streamId = Agent.GLOBAL_STREAM_ID)
   {
     const normalizedModelName = AgentUtils.normalizeRequiredString(publicModelName, 'model');
     const streamServers = this._getStreamServers(streamId);
@@ -1896,12 +1904,28 @@ Supports multiple servers with per-server and per-model configuration.`
       {
         if (`${serverName}-${modelId}` === normalizedModelName)
         {
-          return modelConfig;
+          if (!modelConfig.settings) return modelConfig;
+          return { ...modelConfig, modelId: AgentUtils.normalizeRequiredString(await modelConfig.settings.model, 'model') };
         }
       }
     }
 
     throw new Error(`Unknown model "${normalizedModelName}".`);
+  }
+
+  async _readServerConfig(server, streamId, required = true)
+  {
+    const config = this._getServerConfig(server, streamId);
+    if (!config.settings) return config;
+    const setting = await config.settings;
+    const url = Object.hasOwn(setting, 'url') ? setting.url : config.url;
+    const apiKey = Object.hasOwn(setting, 'apiKey') ? setting.apiKey : config.apiKey;
+    if (!required && (!url?.trim() || !apiKey?.trim())) return null;
+    return {
+      ...config,
+      url: AgentUtils.normalizeRequiredString(url, 'url'),
+      apiKey: AgentUtils.normalizeRequiredString(apiKey, 'apiKey'),
+    };
   }
 
   _normalizeEndpoint(endpoint, argName)

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AppCoreJS Framework
  * GENERATED PROJECT CORE MODEL
  * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
@@ -9,15 +9,20 @@
  */
 
 import { DbObject } from '../../../app/db/DbObject.js';
+import { AgentAccount } from '../../../app/db/models/AgentAccount.js';
 
 export class CoreAgentAccountPermission extends DbObject
 {
     _agentAccountUuid;
     _permission;
     _createdAt;
+    _updatedAt;
+    _uuid;
     __agentAccountUuid;
     __permission;
     __createdAt;
+    __updatedAt;
+    __uuid;
 
 
     constructor(connectionUid = null)
@@ -32,32 +37,52 @@ export class CoreAgentAccountPermission extends DbObject
         {
            agent_account_uuid:
                 {
-                    columnName: 'agent_account_uuid',
-                    attributeName: '_agentAccountUuid',
+                    columnName: "agent_account_uuid",
+                    attributeName: "_agentAccountUuid",
                     isPrimaryKey: true,
-                    dataType: 'uuid',
+                    dataType: "uuid",
                     isNullable: false,
                     defaultValue: null,
-                    foreignKey: 'public.agent_account.uuid'
+                    foreignKey: "public.agent_account.uuid"
                 },
            permission:
                 {
-                    columnName: 'permission',
-                    attributeName: '_permission',
+                    columnName: "permission",
+                    attributeName: "_permission",
                     isPrimaryKey: true,
-                    dataType: 'text',
+                    dataType: "text",
                     isNullable: false,
                     defaultValue: null,
                     foreignKey: null
                 },
            created_at:
                 {
-                    columnName: 'created_at',
-                    attributeName: '_createdAt',
+                    columnName: "created_at",
+                    attributeName: "_createdAt",
                     isPrimaryKey: false,
-                    dataType: 'timestamp with time zone',
+                    dataType: "timestamp with time zone",
                     isNullable: false,
-                    defaultValue: 'now()',
+                    defaultValue: "now()",
+                    foreignKey: null
+                },
+           updated_at:
+                {
+                    columnName: "updated_at",
+                    attributeName: "_updatedAt",
+                    isPrimaryKey: false,
+                    dataType: "timestamp with time zone",
+                    isNullable: false,
+                    defaultValue: "now()",
+                    foreignKey: null
+                },
+           uuid:
+                {
+                    columnName: "uuid",
+                    attributeName: "_uuid",
+                    isPrimaryKey: false,
+                    dataType: "uuid",
+                    isNullable: false,
+                    defaultValue: "gen_random_uuid()",
                     foreignKey: null
                 }
         };
@@ -74,6 +99,13 @@ export class CoreAgentAccountPermission extends DbObject
 
         this._createdAt = null;
         this.__createdAt = null;
+
+        this._updatedAt = null;
+        this.__updatedAt = null;
+
+        this._uuid = null;
+        this.__uuid = null;
+
     }
 
     get agentAccountUuid()
@@ -106,18 +138,36 @@ export class CoreAgentAccountPermission extends DbObject
         this._createdAt = createdAt;
     }
 
+    get updatedAt()
+    {
+        return this._updatedAt;
+    }
+
+    set updatedAt(updatedAt)
+    {
+        this._updatedAt = updatedAt;
+    }
+
+    get uuid()
+    {
+        return this._uuid;
+    }
+
+    set uuid(uuid)
+    {
+        this._uuid = uuid;
+    }
+
     async getAgentAccount()
     {
-        const { AgentAccount } = await import('../../../app/db/models/AgentAccount.js');
-        const account = new AgentAccount(this._connectionUid);
-        const found = await account.search('"uuid" = $1', [this.agentAccountUuid]);
-
-        if (!found)
+        const agentAccount = new AgentAccount(this._connectionUid);
+        const found = await agentAccount.search('"uuid" = $1', [this.agentAccountUuid]);
+        if(!found)
         {
             return null;
         }
-
-        await account.next();
-        return account;
+        await agentAccount.next();
+        return agentAccount;
     }
+
 }

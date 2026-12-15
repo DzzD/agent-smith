@@ -1,0 +1,118 @@
+[data-appcore-class~="components.information.information-screen"] .agent-details:not([hidden])
+{
+    display: grid;
+    grid-template-columns: min(var(--agent-avatar-size, 128px), 40%) minmax(0, 1fr);
+    align-items: start;
+    gap: 28px;
+    padding: 24px;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar-controls
+{
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 1;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar
+{
+    position: absolute;
+    inset: 0;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar[aria-disabled="true"]
+{
+    cursor: default;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar[aria-disabled="false"]:enabled:hover
+{
+    border-color: currentColor;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar > img
+{
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar > span:not([hidden])
+{
+    display: grid;
+    place-items: center;
+    height: 100%;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar-remove:not([hidden])
+{
+    position: absolute;
+    inset: 6px 6px auto auto;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid #fff;
+    border-radius: 6px;
+    background: #b4232d;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar-remove:enabled:hover
+{
+    background: #891923;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-avatar-remove img
+{
+    width: 16px;
+    height: 16px;
+    filter: brightness(0) invert(1);
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-details dl
+{
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+    gap: 16px 24px;
+    margin: 0;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-details dt
+{
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-details dd
+{
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px)
+{
+    [data-appcore-class~="components.information.information-screen"] .agent-details:not([hidden])
+    {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    [data-appcore-class~="components.information.information-screen"] .agent-avatar-controls
+    {
+        width: min(100%, var(--agent-avatar-size, 128px));
+    }
+}
