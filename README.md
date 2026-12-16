@@ -32,7 +32,7 @@ Après l’import, le `.env` de l’exemple sert au démarrage (identité et adr
 
 Sans surcharge par agent, une valeur globale absente, `null` ou `""` laisse l’environnement de l’agent s’appliquer. Les valeurs globales `false` et `0` restent prioritaires.
 
-Pour les fournisseurs du groupe **Skill : OpenAI Chat**, les URL et les clés API sont lues uniquement en base. Après `npm run db:update`, renseigne les clés partagées (`SKILL_OPENAI_CHAT_SERVER_KEY_*`) dans la configuration globale ; une clé propre à un agent reste prioritaire. Les URL se configurent par agent. Les URL officielles d’OpenAI, Mistral, Mammouth et DeepSeek sont préremplies si elles sont absentes ; l’URL du Labo reste à renseigner.
+Pour les fournisseurs du groupe **Skill : OpenAI Chat**, les URL et les clés API sont lues uniquement en base. Après `npm run db:update`, configure-les dans la configuration globale. La migration 054 conserve les valeurs globales, reprend les URL par agent lorsqu'elles concordent et supprime les anciennes surcharges de ce groupe. Si plusieurs URL diffèrent sans valeur globale, la migration s'arrête : garde la même URL souhaitée pour le fournisseur sur les agents concernés, puis relance-la. Les surcharges que tu ajoutes ensuite depuis la console restent prioritaires.
 
 ## Canal Email
 

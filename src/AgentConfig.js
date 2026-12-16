@@ -145,8 +145,7 @@ export class AgentConfig
 
   static isAgentOnly(key)
   {
-    if (key.startsWith('SKILL_OPENAI_CHAT_SERVER_KEY_')) return false;
-    return /^(?:OPEAN_AI_CHAT_SERVER_|SKILL_OPENAI_CHAT_SERVER_|AGENT_(?:ADMIN_API_ENABLED|API_(?:HOST|PORT|PUBLIC_URL)|HTTP_(?:HOST|PORT))$)/.test(key);
+    return /^(?:OPEAN_AI_CHAT_SERVER_|AGENT_(?:ADMIN_API_ENABLED|API_(?:HOST|PORT|PUBLIC_URL)|HTTP_(?:HOST|PORT))$)/.test(key);
   }
 
   static getType(key)

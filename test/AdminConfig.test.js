@@ -219,9 +219,13 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   const chatKey = 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI';
   const chatBody = JSON.stringify({ value: 'test-key' });
   assert.equal((await fetch(base + 'api/config/' + chatKey, { method: 'PUT', headers: auth, body: chatBody })).status, 204);
-  assert.equal((await fetch(base + 'api/config/SKILL_OPENAI_CHAT_SERVER_URL_OPENAI', { method: 'PUT', headers: auth,
-    body: JSON.stringify({ value: 'https://openai.example.test' }) })).status, 400);
-  assert.deepEqual(globalSettings, [{ key: chatKey, description: '', value: 'test-key' }]);
+  const chatUrl = 'SKILL_OPENAI_CHAT_SERVER_URL_OPENAI';
+  assert.equal((await fetch(base + 'api/config/' + chatUrl, { method: 'PUT', headers: auth,
+    body: JSON.stringify({ value: 'https://openai.example.test' }) })).status, 204);
+  assert.deepEqual(globalSettings, [
+    { key: chatKey, description: '', value: 'test-key' },
+    { key: chatUrl, description: '', value: 'https://openai.example.test' },
+  ]);
   assert.equal((await fetch(base + `api/agents/${uuid}/config/${chatKey}`, { method: 'PUT', headers: auth, body: chatBody })).status, 204);
   assert.equal((await fetch(globalEndpoint, { method: 'DELETE', headers: { ...auth, cookie: `smith_admin_session=${viewer}` } })).status, 403);
   assert.equal((await fetch(globalEndpoint, { method: 'DELETE', headers: auth })).status, 204);
@@ -772,6 +776,9 @@ test('PostgreSQL configuration reads current values and restores inheritance aft
       'SKILL_TEXT_OPENAI_MODEL', 'SKILL_TEXT_OPENAI_URL', 'SKILL_TEXT_OPENAI_KEY',
     ]);
     const chatKey = 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI';
+    const chatUrl = 'SKILL_OPENAI_CHAT_SERVER_URL_OPENAI';
+    const [inheritedUrl] = await new DbQueryAgentConfig().list(agent.uuid, [chatUrl]);
+    assert.deepEqual([inheritedUrl.source, inheritedUrl.value], ['global', 'https://api.openai.com/']);
     const [globalChat] = await new DbQueryAgentConfig().list(null, [chatKey]);
     assert.deepEqual([globalChat.is_global, globalChat.has_global_value], [true, false]);
     await global.setValue(chatKey, 'test-global-key');
