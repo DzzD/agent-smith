@@ -28,6 +28,23 @@ test('Email settings are refreshed, and the whitelist also supplies the channel 
   assert.equal(client.isAllowed(sender, await client.refreshSettings()), false);
 });
 
+test('Email whitelist tool reads current names and addresses without a configured mailbox', async () =>
+{
+  let whitelist;
+  const configuration = { get whitelist() { return Promise.resolve(whitelist); } };
+  const emailInput = new EmailInput({ emailClient: new EmailClient({ settings: configuration }) });
+  const skill = new EmailSkill({ emailInput, settings: configuration });
+  assert.ok(skill.getTools().some(tool => tool.name === 'email_get_whitelist'));
+  assert.deepEqual(await skill.execute('email_get_whitelist', {}), { whitelist: [], allSendersAllowed: true });
+
+  const contact = { fullname: 'Alice Example', email: sender };
+  whitelist = [{ ...contact, extra: 'not part of the contact' }];
+  assert.deepEqual(await skill.execute('email_get_whitelist', {}), { whitelist: [contact], allSendersAllowed: false });
+
+  whitelist = [];
+  assert.deepEqual(await skill.execute('email_get_whitelist', {}), { whitelist: [], allSendersAllowed: false });
+});
+
 test('Email lists IMAP summaries by whitelist and loads the selected message and its attachment', async context =>
 {
   const client = new EmailClient({ settings: { ...settings, whitelist: [{ fullname: 'Alice Example', email: sender }] } });

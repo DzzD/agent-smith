@@ -48,6 +48,9 @@ Elle sert d’annuaire et filtre les expéditeurs en réception, en liste et en 
 Si aucune liste n’est renseignée, tous les expéditeurs sont autorisés par ce filtre ; `[]` n’en autorise aucun.
 Ce filtre ne s’applique pas aux destinataires sortants.
 
+`email_get_whitelist` renvoie la liste effective des noms et adresses. Sans liste configurée, il renvoie `whitelist: []` et
+`allSendersAllowed: true`. Si la liste configurée est explicitement vide, `allSendersAllowed` vaut `false`.
+
 Le skill propose `email_list`, `email_search`, `email_get` et `email_send`. Utilise le `mailRef` d’un résultat ou d’un mail reçu pour le lire
 ou y répondre ; les pièces jointes passent par les fichiers temporaires. Smith retrouve le stream via `In-Reply-To` puis `References` dans
 les événements email reçus et envoyés. En l’absence de correspondance dans la même boîte, il ouvre un nouveau stream.
