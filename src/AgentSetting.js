@@ -60,6 +60,12 @@ const sections = {
     vision: openAI('SKILL_VISION_OPENAI'),
     image: openAI('SKILL_IMAGE_OPENAI'),
     audio: openAI('SKILL_AUDIO_OPENAI'),
+    audioSpeech: {
+      url: 'SKILL_OPENAI_AUDIO_SPEECH_URL',
+      apiKey: 'SKILL_OPENAI_AUDIO_SPEECH_API_KEY',
+      model: 'SKILL_OPENAI_AUDIO_SPEECH_MODEL',
+      voice: 'SKILL_OPENAI_AUDIO_SPEECH_VOICE',
+    },
     ocr: openAI('SKILL_MISTRAL_OCR'),
     braveSearch: { url: 'SKILL_BRAVE_SEARCH_URL', apiKey: 'SKILL_BRAVE_SEARCH_KEY' },
     kroki: { url: 'SKILL_KROKI_URL', apiKey: 'SKILL_KROKI_KEY' },

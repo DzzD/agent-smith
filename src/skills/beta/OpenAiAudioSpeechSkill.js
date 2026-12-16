@@ -11,10 +11,11 @@ export class OpenAiAudioSpeechSkill extends AgentSkill
 {
   static #OUTPUT_FORMATS = new Set(['mp3', 'opus', 'aac', 'flac', 'wav', 'pcm']);
 
-  constructor({ url, apiKey, model, voice })
+  constructor({ url, apiKey, model, voice, settings })
   {
     super();
 
+    this.settings = settings;
     this.audioSpeechClient = new OpenAIAudioSpeech({
       url,
       apiKey,
@@ -196,7 +197,8 @@ export class OpenAiAudioSpeechSkill extends AgentSkill
 
     const input = AgentUtils.normalizeRequiredString(args.input, 'input');
 
-    const response = await this.audioSpeechClient.generate({
+    const client = this.settings ? new OpenAIAudioSpeech(await this.settings) : this.audioSpeechClient;
+    const response = await client.generate({
       input,
       model: args.model ?? undefined,
       voice: args.voice ?? undefined,

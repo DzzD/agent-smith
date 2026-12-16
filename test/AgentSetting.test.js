@@ -5,6 +5,7 @@ import { Agent } from '../src/Agent.js';
 import { AgentConfig } from '../src/AgentConfig.js';
 import { AgentSetting } from '../src/AgentSetting.js';
 import { DbQueryAgentConfig } from '../src/app/db/queries/DbQueryAgentConfig.js';
+import { OpenAiAudioSpeechSkill } from '../src/skills/beta/OpenAiAudioSpeechSkill.js';
 import { AgentSmith } from '../examples/AgentSmith/AgentSmith.js';
 
 test('exposes every database configuration key through AgentSetting', async t =>
@@ -18,6 +19,37 @@ test('exposes every database configuration key through AgentSetting', async t =>
   const settings = new AgentSetting({ agentUuid: 'test-agent', env: {} });
   await Promise.all([settings.agent, settings.memory, settings.client, settings.skill]);
   assert.deepEqual([...keysRead].sort(), AgentConfig.keys.sort());
+});
+
+test('speech synthesis picks up provider settings on each call', async t =>
+{
+  const values = new Map();
+  t.mock.method(DbQueryAgentConfig.prototype, 'list', async (_uuid, keys) => keys.filter(key => values.has(key))
+    .map(key => ({ key, value: values.get(key), source: 'agent' })));
+  const settings = new AgentSetting({ agentUuid: 'test-agent', env: {} });
+  const skill = new OpenAiAudioSpeechSkill({ settings: settings.skill.audioSpeech });
+  const files = { getFiles: async () => new Map(), temp_file_create: async () => {}, appendBuffer: async () => {} };
+  skill.agent = { skills: new Map([['TempFileManagerSkill', files]]) };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    const { model, voice } = JSON.parse(options.body);
+    requests.push([String(url), new Headers(options.headers).get('authorization'), model, voice]);
+    return new Response(Uint8Array.of(1), { headers: { 'content-type': 'audio/mpeg' } });
+  });
+  const args = { input: 'Hello', outputFormat: 'mp3', outputTempFileName: 'hello.mp3' };
+  for (const provider of ['first', 'second'])
+  {
+    values.set('SKILL_OPENAI_AUDIO_SPEECH_URL', `https://${provider}.example.test/`);
+    values.set('SKILL_OPENAI_AUDIO_SPEECH_API_KEY', `${provider}-key`);
+    values.set('SKILL_OPENAI_AUDIO_SPEECH_MODEL', `${provider}-model`);
+    values.set('SKILL_OPENAI_AUDIO_SPEECH_VOICE', `${provider}-voice`);
+    await skill.open_ai_generate_speech(args);
+  }
+  assert.deepEqual(requests, [
+    ['https://first.example.test/v1/audio/speech', 'Bearer first-key', 'first-model', 'first-voice'],
+    ['https://second.example.test/v1/audio/speech', 'Bearer second-key', 'second-model', 'second-voice'],
+  ]);
 });
 
 test('Agent Smith exposes configured OpenAI-compatible servers as settings change', async t =>
