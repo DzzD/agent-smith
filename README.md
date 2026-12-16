@@ -43,8 +43,9 @@ implicite ; les autres ports utilisent STARTTLS. Les mêmes clés `SKILL_EMAIL_*
 Email ne bloque pas le démarrage de l’agent. Il relit ses réglages à chaque tentative et réessaie après dix secondes en cas d’échec.
 Le premier relevé prend les mails non lus dans `INBOX`, puis les nouveaux mails. La lecture et les recherches ne les marquent pas comme lus.
 
-`SKILL_EMAIL_WHITELIST` est une liste JSON de contacts `{ "fullname": "Alice", "email": "alice@example.com" }`. Elle sert d’annuaire
-pour le canal et filtre les expéditeurs en réception, en liste et en recherche. Absente, elle autorise tous les expéditeurs ; `[]` n’en autorise aucun.
+Dans **Configuration globale → Skill : Email**, `SKILL_EMAIL_WHITELIST` est une liste JSON de contacts avec les champs `fullname` et `email`.
+Elle sert d’annuaire et filtre les expéditeurs en réception, en liste et en recherche. Une liste définie sur un agent reste prioritaire.
+Si aucune liste n’est renseignée, tous les expéditeurs sont autorisés par ce filtre ; `[]` n’en autorise aucun.
 Ce filtre ne s’applique pas aux destinataires sortants.
 
 Le skill propose `email_list`, `email_search`, `email_get` et `email_send`. Utilise le `mailRef` d’un résultat ou d’un mail reçu pour le lire

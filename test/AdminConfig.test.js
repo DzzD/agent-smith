@@ -852,3 +852,43 @@ test('PostgreSQL configuration reads current values and restores inheritance aft
     else process.env.AGENT_PG_DB = previous;
   }
 });
+
+test('PostgreSQL Email whitelist is global and inherited when no override exists', async t =>
+{
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
+  const previous = process.env.AGENT_PG_DB;
+  const url = new URL(database.connectionString);
+  process.env.AGENT_PG_DB = database.databaseName;
+  DbManager.addDatabase({ name: database.databaseName, database: database.databaseName, host: url.hostname,
+    port: Number(url.port || 5432), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password) });
+  const client = await database.connect();
+  try
+  {
+    const { rows: [agent] } = await client.query("INSERT INTO public.agent (uid) VALUES ('email-test') RETURNING uuid");
+    const key = 'SKILL_EMAIL_WHITELIST';
+    const setting = (await new DbQueryAdminAgentConfig().list(null)).find(row => row.key === key);
+    assert.equal(setting?.group.label, 'Skill : Email');
+    const config = new AgentConfig(agent.uuid);
+    assert.deepEqual(await config.read([key]), {});
+
+    const global = new AgentGlobalConfig();
+    const local = new AgentAgentConfig();
+    const contacts = [{ fullname: 'Alice', email: 'alice@example.test' }];
+    await global.setValue(key, contacts);
+    assert.deepEqual(await config.read([key]), { [key]: contacts });
+    await local.set(agent.uuid, key, []);
+    assert.deepEqual(await config.read([key]), { [key]: [] });
+    await local.reset(agent.uuid, key);
+    assert.deepEqual(await config.read([key]), { [key]: contacts });
+    await global.setValue(key, undefined);
+    assert.deepEqual(await config.read([key]), {});
+  }
+  finally
+  {
+    await client.end();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previous === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previous;
+  }
+});
