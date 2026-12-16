@@ -72,7 +72,7 @@ test('Email lists IMAP summaries by whitelist and loads the selected message and
   await assert.rejects(client.get(config, found.mailRef), /reference has expired/);
 });
 
-test('Email starts despite a connection failure, then uses updated settings after ten seconds', async context =>
+test('Email tools stay loaded during connection failures and polling retries with updated settings', async context =>
 {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const warn = context.mock.method(console, 'warn', () => {});
@@ -88,11 +88,13 @@ test('Email starts despite a connection failure, then uses updated settings afte
     return null;
   });
   const input = new EmailInput({ emailClient: client });
+  const skill = new EmailSkill({ emailInput: input, settings: configuration });
   try
   {
     await input.start();
     await setImmediate();
     assert.equal(input.isAvailable(), false);
+    assert.equal(skill.isLoaded(), true);
     assert.equal(verify.mock.callCount(), 1);
     assert.match(warn.mock.calls[0].arguments[0], /SMTP verification/);
     configuration.password = 'updated';
@@ -103,6 +105,7 @@ test('Email starts despite a connection failure, then uses updated settings afte
     assert.equal(verify.mock.callCount(), 2);
     assert.equal(receive.mock.callCount(), 1);
     assert.equal(input.isAvailable(), false);
+    assert.equal(skill.isLoaded(), true);
     assert.match(warn.mock.calls[1].arguments[0], /IMAP receive/);
     configuration.password = 'working';
     context.mock.timers.tick(10_000);

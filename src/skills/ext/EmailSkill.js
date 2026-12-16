@@ -45,11 +45,6 @@ export class EmailSkill extends AgentSkill
     ];
   }
 
-  isInitialized()
-  {
-    return this.emailInput.isAvailable();
-  }
-
   async #configuration()
   {
     const config = await this.emailClient.refreshSettings(this.settings);
