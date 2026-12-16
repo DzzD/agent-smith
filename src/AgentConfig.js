@@ -34,6 +34,14 @@ export class AgentConfig
     SKILL_AUDIO_OPENAI_URL: ["URL of the audio transcription provider.", 'string'],
     SKILL_BRAVE_SEARCH_KEY: ["Brave Search API key.", 'string'],
     SKILL_BRAVE_SEARCH_URL: ["Base URL of the Brave Search API.", 'string'],
+    SKILL_EMAIL_ADDRESS: ["Email address of the agent's mailbox.", 'string'],
+    SKILL_EMAIL_IMAP_HOST: ["IMAP server hostname.", 'string'],
+    SKILL_EMAIL_IMAP_PORT: ["IMAP port (default: 993; other ports use STARTTLS).", 'number'],
+    SKILL_EMAIL_PASSWORD: ["Password or app password for the email mailbox.", 'string'],
+    SKILL_EMAIL_SMTP_HOST: ["SMTP server hostname.", 'string'],
+    SKILL_EMAIL_SMTP_PORT: ["SMTP port (default: 465; other ports use STARTTLS).", 'number'],
+    SKILL_EMAIL_USERNAME: ["Username for the email mailbox.", 'string'],
+    SKILL_EMAIL_WHITELIST: ["Allowed sender contacts as a JSON array of { fullname, email }. Unset allows all senders.", 'json'],
     SKILL_EMBEDDING_OPENAI_KEY: ["API key for the embedding provider.", 'string'],
     SKILL_EMBEDDING_OPENAI_MODEL: ["Model used to generate embeddings.", 'string'],
     SKILL_EMBEDDING_OPENAI_URL: ["URL of the embedding provider.", 'string'],
@@ -54,12 +62,16 @@ export class AgentConfig
     SKILL_MISTRAL_OCR_URL: ["URL of the Mistral OCR provider.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_KEY_DEEPSEEK: ["DeepSeek API key.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_KEY_LABO: ["API key for the Labo model server.", 'string'],
-    SKILL_OPENAI_CHAT_SERVER_KEY_LMSTUDIO: ["LM Studio API key.", 'string'],
+    SKILL_OPENAI_CHAT_SERVER_KEY_LOCAL: ["Local model server API key.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_KEY_MAMMOUTH: ["Mammouth API key.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_KEY_MISTRAL: ["Mistral API key.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI: ["API key for the official OpenAI server.", 'string'],
+    SKILL_OPENAI_CHAT_SERVER_URL_DEEPSEEK: ["URL of the DeepSeek model server.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_URL_LABO: ["URL of the Labo model server.", 'string'],
+    SKILL_OPENAI_CHAT_SERVER_URL_LOCAL: ["URL of the local model server.", 'string'],
+    SKILL_OPENAI_CHAT_SERVER_URL_MAMMOUTH: ["URL of the Mammouth model server.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_URL_MISTRAL: ["URL of the Mistral model server.", 'string'],
+    SKILL_OPENAI_CHAT_SERVER_URL_OPENAI: ["URL of the official OpenAI server.", 'string'],
     SKILL_OPENAI_CHAT_SERVER_URL_RUNPOD: ["URL of the RunPod model server.", 'string'],
     SKILL_STIRLING_PDF_KEY: ["API key for an authenticated Stirling PDF server.", 'string'],
     SKILL_STIRLING_PDF_URL: ["Stirling PDF server URL.", 'string'],
@@ -118,7 +130,8 @@ export class AgentConfig
 
   static isBootstrap(key)
   {
-    return /^(AGENT_PG_|(?:SMITH_)?AGENT_(?:UID|UUID|TOKEN)$|AGENT_(?:ADMIN_)?HTTP_(?:HOST|PORT)$|AGENT_ADMIN_CONNECTION_SECRET$|AGENT_MEMORY_RESET_ON_START$)/.test(key);
+    return key === 'AGENT_ADMIN_HTTP_BASE_PATH' ||
+      /^(AGENT_PG_|(?:SMITH_)?AGENT_(?:UID|UUID|TOKEN)$|AGENT_(?:ADMIN_)?HTTP_(?:HOST|PORT)$|AGENT_ADMIN_CONNECTION_SECRET$|AGENT_MEMORY_RESET_ON_START$)/.test(key);
   }
 
   static isSecret(key)
@@ -128,6 +141,7 @@ export class AgentConfig
 
   static isAgentOnly(key)
   {
+    if (key.startsWith('SKILL_OPENAI_CHAT_SERVER_KEY_')) return false;
     return /^(?:OPEAN_AI_CHAT_SERVER_|SKILL_OPENAI_CHAT_SERVER_|AGENT_(?:ADMIN_API_ENABLED|API_(?:HOST|PORT|PUBLIC_URL)|HTTP_(?:HOST|PORT))$)/.test(key);
   }
 

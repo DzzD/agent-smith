@@ -6,6 +6,7 @@ import { AgentGlobalConfig } from '../models/AgentGlobalConfig.js';
 
 export class DbQueryAgentConfig extends DbQueryObject
 {
+  static agentApiKeys = ['AGENT_API_HOST', 'AGENT_API_PORT', 'AGENT_API_PUBLIC_URL', 'AGENT_ADMIN_API_ENABLED'];
   #includeGroups;
 
   constructor({ includeGroups = false } = {})
@@ -19,13 +20,13 @@ export class DbQueryAgentConfig extends DbQueryObject
         COALESCE(to_jsonb(g), '{}'::jsonb) AS global_config,
         COALESCE(to_jsonb(a), '{}'::jsonb) AS agent_config,
         g.value IS NOT NULL AS has_global_value
-        ${includeGroups ? ', s.group_key, c.label AS group_label, c.sort_order AS group_order, s.sort_order AS setting_order' : ''}
+        ${includeGroups ? ', s.group_key, c.label AS group_label, c.display_order AS group_order, s.sort_order AS setting_order' : ''}
       FROM public.config_setting s
       LEFT JOIN public.global_config g ON g.key = s.key
       LEFT JOIN public.agent_config a ON a.key = s.key AND a.agent_uuid = $1
       ${includeGroups ? 'LEFT JOIN public.config_group c ON c.key = s.group_key' : ''}
       WHERE g.key IS NOT NULL OR a.key IS NOT NULL
-      ${includeGroups ? "OR ($1::uuid IS NOT NULL AND s.group_key = 'agent-api')" : ''}
+      ${includeGroups ? 'OR ($1::uuid IS NOT NULL AND s.key = ANY($3::text[]))' : ''}
     `;
 
     this.addDbObject(AgentConfigSetting, 'setting', 'setting');
@@ -38,7 +39,8 @@ export class DbQueryAgentConfig extends DbQueryObject
     const rows = [];
     try
     {
-      await this.search('($2::text[] IS NULL OR key = ANY($2))', [agentUuid, keys], { order: this.order });
+      const params = this.#includeGroups ? [agentUuid, keys, DbQueryAgentConfig.agentApiKeys] : [agentUuid, keys];
+      await this.search('($2::text[] IS NULL OR key = ANY($2))', params, { order: this.order });
       while (await this.next())
       {
         const hasGlobalValue = this.getFieldValue('has_global_value');

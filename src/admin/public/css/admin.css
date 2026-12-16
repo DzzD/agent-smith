@@ -179,6 +179,11 @@ input:not([type="checkbox"]), select, textarea
     padding: 0;
 }
 
+[data-appcore-class~="app.js.screen"] > [data-config-footer]
+{
+    flex-wrap: wrap;
+}
+
 .brand-symbol
 {
     display: grid;

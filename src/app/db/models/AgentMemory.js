@@ -82,7 +82,7 @@ export class AgentMemory extends CoreAgentMemory
 				const score = Number(memories.getFieldValue('score'));
 				if (lightweight)
 				{
-					const reference = { memoryUid: memories.getFieldValue('memory_uuid'), description: memories.getFieldValue('description'), score };
+					const reference = { memoryUid: memories.memory.uuid, description: memories.memory.description, score };
 					if (includeVersion) reference.version = memories.getFieldValue('memory_version');
 					yield reference;
 					continue;
@@ -105,11 +105,10 @@ export class AgentMemory extends CoreAgentMemory
 		try
 		{
 			await memories.search(null, [agentUuid, memoryUids, versions]);
-			let row;
-			while ((row = await memories.next()))
+			while (await memories.next())
 			{
-				const { memory_uuid: memoryUid, memory_version: version, stream_uuid: streamUuid, consolidated_from: consolidatedFrom } = row;
-				const { title, description, content } = row;
+				const { uuid: memoryUid, streamUuid, _consolidatedFrom: consolidatedFrom, title, description, content } = memories.memory;
+				const version = memories.getFieldValue('memory_version');
 				batch.push({ memoryUid, version, streamUuid, title, description, content, consolidatedFrom });
 			}
 			return batch.length === references.length ? batch : null;

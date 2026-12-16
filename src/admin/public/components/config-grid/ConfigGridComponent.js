@@ -36,7 +36,7 @@ export class ConfigGridComponent extends Component
         const heading = section.querySelector('[data-override-heading]');
         heading.textContent = agent?.name || agent?.uid || '';
         heading.hidden = !agent;
-        groups.set(key, { section, body: section.querySelector('tbody'), rows: [] });
+        groups.set(key, { key, displayOrder: setting.group?.displayOrder ?? Infinity, section, body: section.querySelector('tbody'), rows: [] });
       }
       const row = {
         ...setting,
@@ -47,7 +47,8 @@ export class ConfigGridComponent extends Component
       group.rows.push(row);
       group.body.append(this.createRow(row));
     }
-    this.groups = Array.from(groups.values());
+    this.groups = Array.from(groups.values()).sort((left, right) =>
+      Number(left.key === null) - Number(right.key === null) || left.displayOrder - right.displayOrder);
     this.find('[data-config-groups]').replaceChildren(...this.groups.map(group => group.section));
     this.filterRows();
   }
@@ -89,6 +90,8 @@ export class ConfigGridComponent extends Component
     const global = node.querySelector('[data-global-cell]');
     const override = node.querySelector('[data-override-cell]');
     override.hidden = !this.agent;
+    global.classList.toggle('is-effective-value', row.source === 'global');
+    override.classList.toggle('is-effective-value', row.source === 'agent');
 
     global.querySelector('code').textContent = row.hasGlobalValue ? this.formatValue(row, row.globalValue) : '—';
     override.querySelector('code').textContent = row.source === 'agent' ? this.formatValue(row, row.value) : '—';
@@ -98,7 +101,7 @@ export class ConfigGridComponent extends Component
 
   createValueInput(row, agent, hasValue)
   {
-    const placeholder = agent && row.group?.key !== 'agent-api' ? 'Inherited' : 'Not set';
+    const placeholder = agent && !row.isAgentApi ? 'Inherited' : 'Not set';
     const label = `${agent ? 'Override' : 'Global value'} for ${row.key}`;
     const value = hasValue ? (agent ? row.value : row.globalValue) : null;
     if (row.type === 'boolean' && !row.secret)
@@ -154,8 +157,11 @@ export class ConfigGridComponent extends Component
     const form = cell.querySelector('form');
     const field = this.createValueInput(row, agent, hasValue);
     const reset = form.querySelector('[data-reset]');
+    const trigger = form.querySelector('[data-edit]');
+    trigger.setAttribute('aria-label', `Edit setting ${row.key}`);
+    trigger.addEventListener('click', () => this.node.dispatchEvent(new CustomEvent('edit-setting', { detail: { row, trigger } })));
     const message = cell.querySelector('[data-error]');
-    const apiSetting = row.group?.key === 'agent-api';
+    const apiSetting = row.isAgentApi;
     const resetLabel = apiSetting ? 'Clear agent value' : agent ? 'Restore global value' : 'Clear global value';
     form.prepend(field);
     reset.hidden = !hasValue || (agent && row.isGlobal === false && !apiSetting);
@@ -168,7 +174,7 @@ export class ConfigGridComponent extends Component
     {
       if (field.disabled) return;
       const restoreFocus = form.contains(document.activeElement);
-      field.disabled = reset.disabled = remove.disabled = true;
+      field.disabled = reset.disabled = trigger.disabled = remove.disabled = true;
       message.textContent = '';
       try
       {
@@ -206,7 +212,7 @@ export class ConfigGridComponent extends Component
       }
       finally
       {
-        field.disabled = reset.disabled = remove.disabled = false;
+        field.disabled = reset.disabled = trigger.disabled = remove.disabled = false;
       }
     };
 
@@ -222,29 +228,18 @@ export class ConfigGridComponent extends Component
   bindRemoveSetting(node, cell, field, reset, row, agent, message)
   {
     const remove = cell.querySelector('[data-remove]');
-    const confirmation = cell.querySelector('[data-delete-confirmation]');
-    const cancel = cell.querySelector('[data-cancel-delete]');
-    const confirm = cell.querySelector('[data-confirm-delete]');
-    remove.hidden = Boolean(agent && (row.isGlobal !== false || row.group?.key === 'agent-api'));
+    remove.hidden = Boolean(agent && (row.isGlobal !== false || row.isAgentApi));
     remove.title = agent ? 'Delete agent setting' : 'Delete global setting';
     remove.setAttribute('aria-label', `${remove.title} ${row.key}`);
-    cell.querySelector('[data-delete-message]').textContent = agent
+    const prompt = agent
       ? 'Delete this setting for this agent?'
       : 'Delete from global configuration? Existing agent overrides will be kept.';
-    remove.addEventListener('click', () =>
-    {
-      confirmation.hidden = false;
-      cancel.focus();
-    });
-    cancel.addEventListener('click', () =>
-    {
-      confirmation.hidden = true;
-      remove.focus();
-    });
-    confirm.addEventListener('click', async () =>
+    remove.addEventListener('click', async () =>
     {
       if (field.disabled) return;
-      field.disabled = reset.disabled = remove.disabled = cancel.disabled = confirm.disabled = true;
+      const confirmed = await this.getChild('::confirmation').confirm(prompt, remove);
+      if (!confirmed || field.disabled || !node.isConnected) return;
+      field.disabled = reset.disabled = remove.disabled = true;
       message.textContent = '';
       try
       {
@@ -263,7 +258,7 @@ export class ConfigGridComponent extends Component
       }
       finally
       {
-        field.disabled = reset.disabled = remove.disabled = cancel.disabled = confirm.disabled = false;
+        field.disabled = reset.disabled = remove.disabled = false;
       }
     });
     return remove;

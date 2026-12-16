@@ -11,6 +11,7 @@ export class WebChatClient
   #appliedSettings;
   #settingsTimer;
   #authentication;
+  #getProfileAvatar;
 
   constructor({
     apiBaseUrl = 'http://127.0.0.1:3000/webchat/api',
@@ -63,9 +64,10 @@ export class WebChatClient
     this.messageHandler = handler;
   }
 
-  async start()
+  async start({ getProfileAvatar } = {})
   {
     this.isStopped = false;
+    this.#getProfileAvatar = getProfileAvatar;
 
     const { login, password } = this.loginCredentials;
     await this.#authenticateAndConnect({ login, password, throwOnFailure: false });
@@ -79,6 +81,33 @@ export class WebChatClient
     }
 
     return this;
+  }
+
+  async setProfileAvatar(content)
+  {
+    const response = await fetch(`${this.apiBaseUrl}/user`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.authToken}` },
+      body: JSON.stringify({ avatarBase64: content.toString('base64') }),
+    });
+    if (!response.ok)
+    {
+      throw new Error(`WebChat avatar update failed (HTTP ${response.status})`);
+    }
+    return (await response.json()).user;
+  }
+
+  async markMessageRead(streamId, messageId)
+  {
+    const response = await fetch(`${this.apiBaseUrl}/streams/${encodeURIComponent(streamId)}/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.authToken}` },
+      body: JSON.stringify({ messageId }),
+    });
+    if (!response.ok)
+    {
+      throw new Error(`WebChat read receipt failed (HTTP ${response.status})`);
+    }
   }
 
   async stop()
@@ -745,6 +774,19 @@ export class WebChatClient
 
       this.authToken = token;
       this.userId = userId;
+
+      try
+      {
+        const avatar = await this.#getProfileAvatar?.();
+        if (avatar && !this.isStopped)
+        {
+          await this.setProfileAvatar(avatar.content);
+        }
+      }
+      catch (error)
+      {
+        console.warn('[WebChatClient] Unable to synchronize the profile avatar:', error.message);
+      }
 
       await this.#ensureSseConnection();
 

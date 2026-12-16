@@ -1,39 +1,14 @@
-import { DbObject } from '../DbObject.js';
+import { CoreAgentConfigSetting } from '../../../core/db/models/CoreAgentConfigSetting.js';
 
-export class AgentConfigSetting extends DbObject
+export class AgentConfigSetting extends CoreAgentConfigSetting
 {
-  constructor(connectionUid = null)
+  async ensure(key, description, updateDescription = false)
   {
-    super(connectionUid);
-    this._databaseName = 'agent_smith';
-    this._schema = 'public';
-    this._tableName = 'config_setting';
-    this._primaryKeys = ['key'];
-    this._fields = {
-      key: { columnName: 'key', attributeName: '_key', isPrimaryKey: true },
-      description: { columnName: 'description', attributeName: '_description' },
-      group_key: { columnName: 'group_key', attributeName: '_groupKey' },
-      sort_order: { columnName: 'sort_order', attributeName: '_sortOrder' },
-    };
-  }
-
-  get key()
-  {
-    return this._key;
-  }
-
-  get description()
-  {
-    return this._description;
-  }
-
-  get groupKey()
-  {
-    return this._groupKey;
-  }
-
-  get sortOrder()
-  {
-    return this._sortOrder;
+    await this.search('key = $1 FOR UPDATE', [key]);
+    const exists = await this.next();
+    if (exists && !updateDescription) return;
+    this.key = key;
+    this.description = description;
+    await this.save(!exists);
   }
 }

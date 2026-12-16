@@ -33,6 +33,22 @@ export class WebChatSkill extends AgentSkill
     this.tools = [
       {
         type: 'function',
+        name: 'set_webchat_avatar',
+        description: 'Updates the WebChat profile avatar from an image file. The configured Agent Smith avatar is reapplied at startup.',
+        parameters: {
+          type: 'object',
+          properties: {
+            tempFileName: {
+              type: 'string',
+              description: 'Image file stored in TempFileManagerSkill.',
+            },
+          },
+          required: ['tempFileName'],
+          additionalProperties: false,
+        },
+      },
+      {
+        type: 'function',
         name: 'webchat_list_streams',
         description: 'Lists authorized WebChat streams and their descriptions when set.',
         parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
@@ -397,6 +413,18 @@ export class WebChatSkill extends AgentSkill
   async webchat_list_streams()
   {
     return { streams: await this.webChatClient.listStreams() };
+  }
+
+  async set_webchat_avatar({ tempFileName }, context)
+  {
+    const file = await this.tempFileManagerSkill._getFile(tempFileName, context.streamId, true, context);
+    if (!file?.mimeType?.startsWith('image/'))
+    {
+      throw new Error('A temporary image file is required.');
+    }
+
+    const user = await this.webChatClient.setProfileAvatar(file.data);
+    return { ok: true, avatarUrl: user.avatarUrl };
   }
 
   async webchat_list_stream_users({ streamId })

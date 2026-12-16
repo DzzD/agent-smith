@@ -1,6 +1,6 @@
 import express from 'express';
 import { ServerComponent } from '../../../app/server/ServerComponent.js';
-import { AdminSession } from '../../db/AdminSession.js';
+import { AdminSession } from '../../db/models/AdminSession.js';
 
 export class AdminApiServerComponent extends ServerComponent
 {
@@ -15,7 +15,7 @@ export class AdminApiServerComponent extends ServerComponent
 
   cookieOptions(request)
   {
-    return { path: '/', httpOnly: true, sameSite: 'strict', secure: request.secure };
+    return { path: this.server.basePath || '/', httpOnly: true, sameSite: 'strict', secure: request.secure };
   }
 
   isUuid(value)
@@ -25,7 +25,7 @@ export class AdminApiServerComponent extends ServerComponent
 
   route(method, path, handler, { auth = true, admin = false, limit = '128kb' } = {})
   {
-    this.server.application[method](`/api${path}`, express.json({ limit }), async (request, response) =>
+    this.server.application[method](`${this.server.basePath}/api${path}`, express.json({ limit }), async (request, response) =>
     {
       response.set('Cache-Control', 'no-store');
       if (method !== 'get' && request.get('x-smith-admin') !== '1')

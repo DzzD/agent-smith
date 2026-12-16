@@ -11,7 +11,9 @@
     <div data-appcore-id="components.config-grid.config-grid-component::grid" data-template="components.config-grid.config-grid-component"></div>
   </div>
   <footer data-zone="footer" data-config-footer hidden>
-    <button class="primary" data-add><img class="button-icon" src="core/assets/icons/feather/plus.svg" alt="">Add setting</button>
+    <button type="button" class="secondary" data-manage-groups><img class="button-icon" src="core/assets/icons/feather/layers.svg" alt="">Manage groups</button>
+    <button type="button" class="primary" data-add hidden><img class="button-icon" src="core/assets/icons/feather/plus.svg" alt="">Add setting</button>
   </footer>
-  <dialog data-appcore-id="components.config-editor.config-editor-popup::editor" data-template="components.config-editor.config-editor-popup"></dialog>
+  <dialog class="admin-popup-mobile-fit" data-appcore-id="components.config-editor.config-editor-popup::editor" data-template="components.config-editor.config-editor-popup"></dialog>
+  <dialog class="admin-popup-wide admin-popup-mobile-fit" data-appcore-id="components.config-groups.config-groups-popup::group-editor" data-template="components.config-groups.config-groups-popup"></dialog>
 </section>

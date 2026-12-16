@@ -106,12 +106,16 @@ export class AgentNavigationComponent extends Component
       const avatar = document.createElement('img');
       avatar.className = 'agent-list-avatar';
       avatar.alt = '';
-      avatar.hidden = true;
-      avatar.addEventListener('load', () =>
+      const defaultAvatar = 'assets/agent-avatar-default.svg';
+      const avatarUrl = this.sharedData.agentAvatarUrl(agent);
+      if (avatarUrl)
       {
-        avatar.hidden = false;
-      }, { once: true });
-      avatar.src = this.sharedData.agentAvatarUrl(agent);
+        avatar.addEventListener('error', () =>
+        {
+          avatar.src = defaultAvatar;
+        }, { once: true });
+      }
+      avatar.src = avatarUrl || defaultAvatar;
       link.append(avatar, name);
       identity.append(link, this.connectionControl(agent));
       const heading = document.createElement('div');

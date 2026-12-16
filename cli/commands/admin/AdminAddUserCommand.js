@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { AgentCommandUtils } from '../agent/AgentCommandUtils.js';
-import { AdminUser } from '../../../src/admin/db/AdminUser.js';
+import { AdminUser } from '../../../src/admin/db/models/AdminUser.js';
 
 export class AdminAddUserCommand
 {

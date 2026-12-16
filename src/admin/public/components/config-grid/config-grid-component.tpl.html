@@ -33,13 +33,14 @@
     <form class="setting-value-form" data-value-form>
       <button type="submit" hidden>Save</button>
       <button type="button" data-reset hidden></button>
-      <button type="button" class="danger" data-remove hidden><img class="button-icon" src="core/assets/icons/feather/trash-2.svg" alt=""></button>
+      <div class="setting-actions">
+        <button type="button" class="secondary" title="Edit setting" data-edit>
+          <img class="button-icon" src="core/assets/icons/feather/edit-2.svg" alt="">
+        </button>
+        <button type="button" class="danger" data-remove hidden><img class="button-icon" src="core/assets/icons/feather/trash-2.svg" alt=""></button>
+      </div>
     </form>
-    <div class="setting-delete-confirmation" data-delete-confirmation hidden>
-      <span data-delete-message></span>
-      <button type="button" class="secondary" data-cancel-delete>Cancel</button>
-      <button type="button" class="danger" data-confirm-delete>Delete</button>
-    </div>
     <p class="form-message setting-value-error" data-error role="alert"></p>
   </template>
+  <dialog class="admin-popup-mobile-fit" data-appcore-id="components.confirmation.confirmation-popup::confirmation" data-template="components.confirmation.confirmation-popup"></dialog>
 </div>

@@ -6,10 +6,13 @@ export class DbQueryAgentMemories extends DbQueryObject
   constructor(connectionUid = 'default', { mode, lightweight, lock = false })
   {
     super('agent_smith', connectionUid);
+    this.addDbObject(AgentMemory, 'memory', 'memory');
 
     if (mode === 'consolidation')
     {
-      this._query = `SELECT uuid AS memory_uuid, xmin::text AS memory_version, stream_uuid, title, description, content, consolidated_from
+      this._query = `SELECT xmin::text AS memory_version,
+        jsonb_build_object('uuid', uuid, 'stream_uuid', stream_uuid, 'title', title, 'description', description,
+          'content', content, 'consolidated_from', consolidated_from) AS memory
         FROM memory WHERE agent_uuid = $1 AND uuid = ANY($2::uuid[])
           AND ($3::text[] IS NULL OR xmin::text = ($3::text[])[array_position($2::uuid[], uuid)])
         ORDER BY uuid ${lock ? 'FOR UPDATE' : ''}`;
@@ -50,11 +53,9 @@ export class DbQueryAgentMemories extends DbQueryObject
     `;
     const ranked = mode === 'hybrid' ? hybrid : mode === 'lexical' ? lexical : semantic;
     this._query = `
-      SELECT memory.uuid AS memory_uuid, memory.description, memory.xmin::text AS memory_version, ranked.score
-        ${lightweight ? '' : ", to_jsonb(memory) - 'description_embedding' AS memory"}
+      SELECT memory.uuid AS memory_uuid, memory.xmin::text AS memory_version, ranked.score,
+        ${lightweight ? "jsonb_build_object('uuid', memory.uuid, 'description', memory.description)" : "to_jsonb(memory) - 'description_embedding'"} AS memory
       FROM (${ranked}) AS ranked JOIN memory USING (uuid)
     `;
-
-    if (!lightweight) this.addDbObject(AgentMemory, 'memory', 'memory');
   }
 }

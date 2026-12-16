@@ -1,5 +1,5 @@
-import { AdminUser } from '../../db/AdminUser.js';
-import { AdminSession } from '../../db/AdminSession.js';
+import { AdminUser } from '../../db/models/AdminUser.js';
+import { AdminSession } from '../../db/models/AdminSession.js';
 import { AdminApiServerComponent } from './AdminApiServerComponent.js';
 
 export class AdminAuthServerComponent extends AdminApiServerComponent

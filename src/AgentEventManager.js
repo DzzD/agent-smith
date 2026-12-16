@@ -550,6 +550,7 @@ export class AgentEventManager
         const messageId = event.messageId || '[unknown]';
         const timestamp = event.timestamp || event.createdAt || 'unknown';
         const parentMessageId = String(event.parentMessageId ?? '').trim();
+        const mailRef = event.metadata?.email?.mailRef;
         const origin = event.metadata?.origin;
         const originAttributes = origin
           ? ` originChannel="${AgentUtils.escapeXmlAttribute(origin.source)}" originStreamId="${AgentUtils.escapeXmlAttribute(origin.streamId)}"`
@@ -560,6 +561,7 @@ export class AgentEventManager
           + ` messageId="${AgentUtils.escapeXmlAttribute(messageId)}" senderId="${AgentUtils.escapeXmlAttribute(event.senderId || 'unknown')}"`
           + ` senderName="${AgentUtils.escapeXmlAttribute(senderName)}" timestamp="${AgentUtils.escapeXmlAttribute(timestamp)}"`
           + (parentMessageId ? ` parentMessageId="${AgentUtils.escapeXmlAttribute(parentMessageId)}"` : '')
+          + (mailRef ? ` mailRef="${AgentUtils.escapeXmlAttribute(mailRef)}"` : '')
           + `${originAttributes}>`,
         ];
 

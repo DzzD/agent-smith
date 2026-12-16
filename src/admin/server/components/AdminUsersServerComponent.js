@@ -1,4 +1,4 @@
-import { AdminUser } from '../../db/AdminUser.js';
+import { AdminUser } from '../../db/models/AdminUser.js';
 import { AdminApiServerComponent } from './AdminApiServerComponent.js';
 
 export class AdminUsersServerComponent extends AdminApiServerComponent

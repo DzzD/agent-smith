@@ -4,6 +4,21 @@ import { Agent } from '../src/Agent.js';
 import { WebChatInput } from '../src/inputs/WebChatInput.js';
 import { WebChatSkill } from '../src/skills/ext/WebChatSkill.js';
 
+test('WebChat skill uploads an image from the calling stream', async (testContext) =>
+{
+  const data = Buffer.from('avatar-image');
+  const setProfileAvatar = testContext.mock.fn(async () => ({ avatarUrl: '/api/users/agent/avatar' }));
+  const getFile = testContext.mock.fn(async () => ({ mimeType: 'image/png', data }));
+  const skill = new WebChatSkill({ webChatClient: { setProfileAvatar } });
+  skill.agent = { skills: new Map([['TempFileManagerSkill', { _getFile: getFile }]]) };
+  const context = { streamId: 'source' };
+  assert.deepEqual(await skill.set_webchat_avatar({ tempFileName: 'avatar.png' }, context), {
+    ok: true, avatarUrl: '/api/users/agent/avatar',
+  });
+  assert.deepEqual(getFile.mock.calls[0].arguments, ['avatar.png', 'source', true, context]);
+  assert.deepEqual(setProfileAvatar.mock.calls[0].arguments, [data]);
+});
+
 test('WebChat sends attachments and HTML references from the calling stream to the requested recipient', async (contextTest) =>
 {
   const sendMessage = contextTest.mock.fn(async () => ({ messageId: 'sent' }));

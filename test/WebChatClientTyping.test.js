@@ -2,6 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WebChatClient } from '../src/net/client/WebChatClient.js';
 
+test('WebChat synchronizes the configured avatar before SSE and posts read cursors', async testContext =>
+{
+  const requests = [];
+  const image = Buffer.from('test-image');
+  testContext.mock.method(globalThis, 'fetch', async (url, options) =>
+  {
+    const path = new URL(url).pathname;
+    requests.push([path, options.headers?.Authorization, options.body ? JSON.parse(options.body) : null]);
+    if (path.endsWith('/login')) return Response.json({ token: 'test-token', user: { id: 'agent' } });
+    if (path.endsWith('/events')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    return Response.json({ ok: true, user: { id: 'agent' } });
+  });
+  const client = new WebChatClient({ login: 'agent', password: 'password' });
+  testContext.after(() => client.stop());
+  await client.start({ getProfileAvatar: async () => ({ content: image }) });
+  await client.markMessageRead('stream/a', 'message-id');
+  assert.deepEqual(requests.map(([path]) => path), ['/webchat/api/login', '/webchat/api/user', '/webchat/api/events', '/webchat/api/streams/stream%2Fa/read']);
+  assert.deepEqual(requests[1].slice(1), ['Bearer test-token', { avatarBase64: image.toString('base64') }]);
+  assert.deepEqual(requests[3].slice(1), ['Bearer test-token', { messageId: 'message-id' }]);
+});
+
 test('WebChat refreshes credentials on a running connection', async t =>
 {
   let config = {};

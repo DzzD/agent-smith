@@ -197,6 +197,36 @@ export class Data extends EventTarget
     return this.request(`config/${encodeURIComponent(key)}`, { method: 'DELETE' });
   }
 
+  listConfigGroups()
+  {
+    return this.request('config-groups');
+  }
+
+  createConfigGroup(label)
+  {
+    return this.request('config-groups', { method: 'POST', body: { label } });
+  }
+
+  renameConfigGroup(key, label)
+  {
+    return this.request(`config-groups/${encodeURIComponent(key)}`, { method: 'PATCH', body: { label } });
+  }
+
+  moveConfigGroup(key, direction)
+  {
+    return this.request(`config-groups/${encodeURIComponent(key)}/order`, { method: 'PATCH', body: { direction } });
+  }
+
+  removeConfigGroup(key)
+  {
+    return this.request(`config-groups/${encodeURIComponent(key)}`, { method: 'DELETE' });
+  }
+
+  assignConfigGroup(key, groupKey)
+  {
+    return this.request(`config/${encodeURIComponent(key)}/group`, { method: 'PUT', body: { groupKey } });
+  }
+
   listUsers(signal)
   {
     return this.request('users', { signal });

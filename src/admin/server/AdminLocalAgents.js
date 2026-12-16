@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { AgentAccount } from '../../app/db/models/AgentAccount.js';
-import { DbQueryAdminLocalAgents } from '../db/DbQueryAdminLocalAgents.js';
+import { DbQueryAdminLocalAgents } from '../db/queries/DbQueryAdminLocalAgents.js';
 
 export class AdminLocalAgents
 {

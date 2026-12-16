@@ -5,6 +5,7 @@
  */
 import { AgentInput } from '../AgentInput.js';
 import { AgentUtils } from '../AgentUtils.js';
+import { AgentImage } from '../app/db/models/AgentImage.js';
 
 export class WebChatInput extends AgentInput
 {
@@ -28,7 +29,11 @@ export class WebChatInput extends AgentInput
       });
     });
 
-    await this.webChatClient.start();
+    await this.webChatClient.start({ getProfileAvatar: async () =>
+    {
+      const agentUuid = this.agent?.eventManager?.agentUuid;
+      if (agentUuid) return await new AgentImage().find(agentUuid, 'avatar');
+    } });
   }
 
   async stop()
@@ -205,6 +210,18 @@ export class WebChatInput extends AgentInput
         messageId: this.#getInputMessageId(message),
       });
       return;
+    }
+
+    if (!ownMessage && message.messageId)
+    {
+      try
+      {
+        await this.webChatClient.markMessageRead(message.streamId, message.messageId);
+      }
+      catch (error)
+      {
+        console.warn('[WebChatInput] Unable to acknowledge the message:', error.message);
+      }
     }
 
     const attachments = await this.#storeIncomingAttachments(message);

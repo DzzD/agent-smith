@@ -19,7 +19,16 @@ export class AdminStaticServerComponent extends StaticFileServerComponent
 
   async start()
   {
-    this.server.application.use(async (request, response, next) =>
+    const { basePath } = this.server;
+    if (basePath)
+    {
+      this.server.application.get(basePath, (request, response, next) =>
+      {
+        if (request.path !== basePath) return next();
+        return response.redirect(302, `${basePath}/${request.originalUrl.slice(basePath.length)}`);
+      });
+    }
+    this.server.application.use(basePath || '/', async (request, response, next) =>
     {
       if (!['GET', 'HEAD'].includes(request.method) || /^\/api(?:\/|$)/.test(request.path)) return next();
       try

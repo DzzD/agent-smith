@@ -1,7 +1,7 @@
 import { AgentAccount } from '../../../app/db/models/AgentAccount.js';
-import { AdminAgentConnection } from '../../db/AdminAgentConnection.js';
-import { AdminAgentOrder } from '../../db/AdminAgentOrder.js';
-import { DbQueryAdminAgents } from '../../db/DbQueryAdminAgents.js';
+import { AdminAgentConnection } from '../../db/models/AdminAgentConnection.js';
+import { DbQueryAdminAgentOrder } from '../../db/queries/DbQueryAdminAgentOrder.js';
+import { DbQueryAdminAgents } from '../../db/queries/DbQueryAdminAgents.js';
 import { AgentAdminClient } from '../AgentAdminClient.js';
 import { AdminLocalAgents } from '../AdminLocalAgents.js';
 import { AdminApiServerComponent } from './AdminApiServerComponent.js';
@@ -93,7 +93,7 @@ export class AdminAgentServerComponent extends AdminApiServerComponent
     if (target < 0 || target >= agents.length) return response.json(agents);
     const previousUuids = agents.map(agent => agent.uuid);
     [agents[index], agents[target]] = [agents[target], agents[index]];
-    if (!await new AdminAgentOrder().updateOrder(agents.map(agent => agent.uuid), previousUuids))
+    if (!await new DbQueryAdminAgentOrder().updateOrder(agents.map(agent => agent.uuid), previousUuids))
     {
       return response.status(409).json({ error: 'The order has changed. Try again.' });
     }

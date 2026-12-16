@@ -1,56 +1,68 @@
 import { randomUUID } from 'node:crypto';
 import { DbManager } from '../DbManager.js';
+import { AgentConfigSetting } from './AgentConfigSetting.js';
 import { CoreAgentAgentConfig } from '../../../core/db/models/CoreAgentAgentConfig.js';
 
 export class AgentAgentConfig extends CoreAgentAgentConfig
 {
-  get key()
+  async set(agentUuid, key, value, { description = '' } = {})
   {
-    return this._key;
+    await this.#storeSettings(agentUuid, [{ key, description, value }], false);
   }
 
-  get value()
+  async #store(connectionUid, agentUuid, key, value, description, onlyIfMissing)
   {
-    return this._value;
-  }
-
-  async set(agentUuid, key, value, { description = '', connection = null, onlyIfMissing = false } = {})
-  {
-    const conflict = onlyIfMissing ? 'DO NOTHING' : 'DO UPDATE SET value = EXCLUDED.value';
-    await this.executeStatement(`WITH setting AS (
-        INSERT INTO public.config_setting (key, description) VALUES ($2, $4)
-        ON CONFLICT (key) DO NOTHING
-      )
-      INSERT INTO public.agent_config (agent_uuid, key, value)
-      VALUES ($1, $2, $3::jsonb) ON CONFLICT (agent_uuid, key) ${conflict}`,
-    [agentUuid, key, JSON.stringify(value), description], connection);
+    await new AgentConfigSetting(connectionUid).ensure(key, description);
+    const config = new AgentAgentConfig(connectionUid);
+    await config.search('agent_uuid = $1 AND key = $2 FOR UPDATE', [agentUuid, key]);
+    const exists = await config.next();
+    if (exists && onlyIfMissing) return;
+    config.agentUuid = agentUuid;
+    config.key = key;
+    config.value = JSON.stringify(value);
+    await config.save(!exists);
   }
 
   async reset(agentUuid, key)
   {
-    await this.executeStatement('DELETE FROM public.agent_config WHERE agent_uuid = $1 AND key = $2', [agentUuid, key]);
+    const config = new AgentAgentConfig(randomUUID());
+    try
+    {
+      await config.search('agent_uuid = $1 AND key = $2', [agentUuid, key]);
+      if (await config.next()) await config.delete();
+    }
+    finally
+    {
+      config.close();
+    }
   }
 
   async importMissing(agentUuid, settings)
   {
-    const connector = DbManager.getConnector(this._databaseName, randomUUID());
+    await this.#storeSettings(agentUuid, settings, true);
+  }
+
+  async #storeSettings(agentUuid, settings, onlyIfMissing)
+  {
+    const connectionUid = randomUUID();
+    const transaction = DbManager.getConnector(this._databaseName, connectionUid);
     try
     {
-      await connector.beginTransaction();
+      await transaction.beginTransaction();
       for (const { key, description, value } of settings)
       {
-        if (value !== undefined) await this.set(agentUuid, key, value, { description, connection: connector, onlyIfMissing: true });
+        if (!onlyIfMissing || value !== undefined) await this.#store(connectionUid, agentUuid, key, value, description, onlyIfMissing);
       }
-      await connector.commit();
+      await transaction.commit();
     }
     catch (error)
     {
-      await connector.rollback().catch(() => {});
+      await transaction.rollback().catch(() => {});
       throw error;
     }
     finally
     {
-      connector.close();
+      transaction.close();
     }
   }
 }

@@ -24,7 +24,11 @@ test('Agent Smith exposes configured OpenAI-compatible servers as settings chang
 {
   let rows = [];
   t.mock.method(DbQueryAgentConfig.prototype, 'list', async (_uuid, keys) => rows.filter(row => keys.includes(row.key)));
-  const settings = await new AgentSetting({ agentUuid: 'test-agent', env: {} }).prepare({ uid: 'smith' });
+  const env = {
+    SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI: 'test-env-key',
+    SKILL_OPENAI_CHAT_SERVER_URL_OPENAI: 'https://env.example.test',
+  };
+  const settings = await new AgentSetting({ agentUuid: 'test-agent', env }).prepare({ uid: 'smith' });
   const agent = new AgentSmith(settings);
   const skill = agent.skills.get('OpenAIClientSkill');
   const context = { streamId: Agent.GLOBAL_STREAM_ID };
@@ -32,17 +36,23 @@ test('Agent Smith exposes configured OpenAI-compatible servers as settings chang
 
   rows = Object.entries({
     SKILL_OPENAI_CHAT_SERVER_KEY_DEEPSEEK: 'test-deepseek-key',
+    SKILL_OPENAI_CHAT_SERVER_URL_DEEPSEEK: 'https://deepseek.example.test',
+    SKILL_OPENAI_CHAT_SERVER_KEY_LOCAL: 'test-local-key',
+    SKILL_OPENAI_CHAT_SERVER_URL_LOCAL: 'http://local.example.test:1234/',
     SKILL_OPENAI_CHAT_SERVER_KEY_MAMMOUTH: 'test-mammouth-key',
+    SKILL_OPENAI_CHAT_SERVER_URL_MAMMOUTH: 'https://mammouth.example.test',
     SKILL_OPENAI_CHAT_SERVER_KEY_MISTRAL: 'test-mistral-key',
     SKILL_OPENAI_CHAT_SERVER_URL_MISTRAL: 'https://mistral.example.test',
-    SKILL_OPENAI_CHAT_SERVER_URL_RUNPOD: 'https://runpod.example.test',
+    SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI: 'test-openai-key',
+    SKILL_OPENAI_CHAT_SERVER_URL_OPENAI: 'https://openai.example.test',
   }).map(([key, value]) => ({ key, value, source: 'agent' }));
   const { servers } = await skill.open_ai_list_servers({}, context);
   assert.deepEqual(servers.map(({ server, url }) => [server, url]), [
-    ['deepseek', 'https://api.deepseek.com/'],
-    ['mammouth', 'https://api.mammouth.ai/'],
+    ['deepseek', 'https://deepseek.example.test'],
+    ['local', 'http://local.example.test:1234/'],
+    ['mammouth', 'https://mammouth.example.test'],
     ['mistral', 'https://mistral.example.test'],
-    ['runpod', 'https://runpod.example.test'],
+    ['openai', 'https://openai.example.test'],
   ]);
   rows.find(row => row.key === 'SKILL_OPENAI_CHAT_SERVER_URL_MISTRAL').value = 'https://updated.example.test';
   assert.equal((await skill.open_ai_list_servers({}, context)).servers.find(server => server.server === 'mistral').url,

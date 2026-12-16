@@ -31,6 +31,7 @@
 [data-appcore-class~="components.navigation.navigation-component"] .console-brand
 {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 12px;
     padding: 0 8px 22px;
@@ -46,17 +47,43 @@
     font-weight: 900;
 }
 
-[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-content
 {
-    padding-top: 12px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+    user-select: none;
 }
 
-[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section + .navigation-section
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-content::-webkit-scrollbar
 {
+    display: none;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-content.is-dragging,
+[data-appcore-class~="components.navigation.navigation-component"] > .navigation-content.is-dragging *
+{
+    cursor: grabbing;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .navigation-section
+{
+    padding-top: 36px;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .navigation-section + .navigation-section
+{
+    margin-top: 22px;
     border-top: 1px solid #46534b;
 }
 
-[data-appcore-class~="components.navigation.navigation-component"] > .navigation-section > h2
+[data-appcore-class~="components.navigation.navigation-component"] > footer
+{
+    flex-shrink: 0;
+}
+
+[data-appcore-class~="components.navigation.navigation-component"] .navigation-section > h2
 {
     margin: 0 10px 8px;
     color: #aab5ae;
@@ -76,7 +103,7 @@
 
 [data-appcore-class~="components.navigation.navigation-component"] .nav-link[aria-current="page"]
 {
-    background: #27382e;
+    background: var(--admin-sidebar-active);
     color: #fff;
 }
 

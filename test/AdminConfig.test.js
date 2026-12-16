@@ -11,13 +11,14 @@ import { AgentGlobalConfig } from '../src/app/db/models/AgentGlobalConfig.js';
 import { DbManager } from '../src/app/db/DbManager.js';
 import { DbConnector } from '../src/app/db/DbConnector.js';
 import { DbQueryAgentConfig } from '../src/app/db/queries/DbQueryAgentConfig.js';
-import { AdminSession } from '../src/admin/db/AdminSession.js';
-import { AdminAgentConnection } from '../src/admin/db/AdminAgentConnection.js';
-import { AdminAgentOrder } from '../src/admin/db/AdminAgentOrder.js';
-import { AdminUser } from '../src/admin/db/AdminUser.js';
-import { DbQueryAdminAgents } from '../src/admin/db/DbQueryAdminAgents.js';
-import { DbQueryAdminLocalAgents } from '../src/admin/db/DbQueryAdminLocalAgents.js';
-import { DbQueryAdminAgentConfig } from '../src/admin/db/DbQueryAdminAgentConfig.js';
+import { AdminSession } from '../src/admin/db/models/AdminSession.js';
+import { AdminAgentConnection } from '../src/admin/db/models/AdminAgentConnection.js';
+import { DbQueryAdminAgentOrder } from '../src/admin/db/queries/DbQueryAdminAgentOrder.js';
+import { AdminConfigGroup } from '../src/admin/db/models/AdminConfigGroup.js';
+import { AdminUser } from '../src/admin/db/models/AdminUser.js';
+import { DbQueryAdminAgents } from '../src/admin/db/queries/DbQueryAdminAgents.js';
+import { DbQueryAdminLocalAgents } from '../src/admin/db/queries/DbQueryAdminLocalAgents.js';
+import { DbQueryAdminAgentConfig } from '../src/admin/db/queries/DbQueryAdminAgentConfig.js';
 import { AdminServer } from '../src/admin/server/AdminServer.js';
 import { AgentHttpServer } from '../src/app/server/AgentHttpServer.js';
 import { AgentAdminServerComponent } from '../src/app/server/components/AgentAdminServerComponent.js';
@@ -31,13 +32,13 @@ test('configuration reads mapped models and clears missing joins between rows', 
       setting: { key: 'AGENT_OPENAI_STREAM', description: 'Streaming', group_key: 'models' },
       global_config: { key: 'AGENT_OPENAI_STREAM', value: true },
       agent_config: { key: 'AGENT_OPENAI_STREAM', value: false },
-      has_global_value: true, group_label: 'Agent : Model',
+      has_global_value: true, group_label: 'Agent : Model', group_order: 20,
     },
     {
       setting: { key: 'AGENT_OPENAI_URL', description: 'Model endpoint', group_key: 'models' },
       global_config: { key: 'AGENT_OPENAI_URL', value: '' },
       agent_config: {},
-      has_global_value: true, group_label: 'Agent : Model',
+      has_global_value: true, group_label: 'Agent : Model', group_order: 20,
     },
     {
       setting: { key: 'LOCAL_ONLY', description: 'Agent setting', group_key: null },
@@ -64,7 +65,7 @@ test('configuration reads mapped models and clears missing joins between rows', 
     ['LOCAL_ONLY', 'agent', 0, false, null, false],
     ['GLOBAL_NULL', 'global', null, true, null, true],
   ]);
-  assert.deepEqual(rows[1].group, { key: 'models', label: 'Agent : Model' });
+  assert.deepEqual(rows[1].group, { key: 'models', label: 'Agent : Model', displayOrder: 20 });
   assert.equal(rows[2].group, null);
 });
 
@@ -76,6 +77,7 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   const viewer = 'b'.repeat(64);
   let override;
   const agentSettings = [];
+  const globalSettings = [];
   const removedGlobals = [];
   let globalValue = 'global-model';
   t.mock.method(AdminUser.prototype, 'authenticate', async () => admin);
@@ -108,6 +110,7 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
     if (key === 'AGENT_OPENAI_MODEL') override = value;
     else agentSettings.push({ agentUuid, key, value, description });
   });
+  t.mock.method(AgentGlobalConfig.prototype, 'set', async (key, description, value) => { globalSettings.push({ key, description, value }); });
   t.mock.method(AgentGlobalConfig.prototype, 'remove', async key => { removedGlobals.push(key); });
   t.mock.method(AgentAgentConfig.prototype, 'reset', async () => { override = undefined; });
   t.mock.method(AgentGlobalConfig.prototype, 'setValue', async (key, value) =>
@@ -124,6 +127,8 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   for (const resource of ['', 'app/js/Application.js', 'app/js/Component.js', 'app/js/Loader.js', 'app/css/theme.css', 'app/css/application.css', 'app/css/styles.css', 'core/js/CoreApplication.js', 'application.tpl.html',
     'core/assets/icons/feather/info.svg', 'core/assets/icons/feather/settings.svg',
     'components/configuration/ConfigScreen.js', 'components/config-grid/config-grid-component.tpl.html',
+    'components/config-groups/ConfigGroupsPopup.js', 'components/config-groups/config-groups-popup.tpl.html',
+    'components/config-groups/config-groups-popup.css', 'core/assets/icons/feather/edit-2.svg', 'core/assets/icons/feather/layers.svg',
     'app/js/Window.js', 'core/tpl/window.tpl.html', 'components/base/admin-popup.css',
     'components/profile/ProfilePopup.js', 'components/users/UsersPopup.js', 'components/users/users-screen.css',
     'app/js/SelectComponent.js', 'app/css/select-component.css', 'core/tpl/select-component.tpl.html'])
@@ -142,6 +147,31 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const auth = { ...commonHeaders, cookie };
+  const prefixedServer = new AdminServer({ basePath: '/tools/admin/' });
+  await prefixedServer.start('127.0.0.1', 0);
+  t.after(() => prefixedServer.stop());
+  const prefixedOrigin = `http://127.0.0.1:${prefixedServer.httpServer.address().port}`;
+  const redirect = await fetch(`${prefixedOrigin}/tools/admin?test=1`, { redirect: 'manual' });
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get('location'), '/tools/admin/?test=1');
+  for (const resource of ['', 'app/js/Application.js', 'core/assets/icons/feather/info.svg'])
+  {
+    const response = await fetch(`${prefixedOrigin}/tools/admin/${resource}`);
+    assert.equal(response.status, 200, resource);
+    await response.arrayBuffer();
+  }
+  assert.equal((await fetch(`${prefixedOrigin}/api/config`)).status, 404);
+  assert.equal((await fetch(`${prefixedOrigin}/tools/admin/api/config`)).status, 401);
+  const prefixedLogin = await fetch(`${prefixedOrigin}/tools/admin/api/session`, { method: 'POST', headers: commonHeaders, body: '{}' });
+  assert.equal(prefixedLogin.status, 200);
+  const prefixedCookie = prefixedLogin.headers.get('set-cookie');
+  assert.match(prefixedCookie, /; Path=\/tools\/admin;/);
+  const prefixedAuth = { ...commonHeaders, cookie: prefixedCookie.split(';')[0] };
+  assert.equal((await fetch(`${prefixedOrigin}/tools/admin/api/config`, { headers: prefixedAuth })).status, 200);
+  const prefixedLogout = await fetch(`${prefixedOrigin}/tools/admin/api/session`, { method: 'DELETE', headers: prefixedAuth });
+  assert.equal(prefixedLogout.status, 204);
+  assert.match(prefixedLogout.headers.get('set-cookie'), /; Path=\/tools\/admin;/);
+
   const profile = await fetch(base + 'api/profile', {
     method: 'PATCH', headers: { ...auth, cookie: `smith_admin_session=${viewer}` },
     body: JSON.stringify({ displayName: 'New display name', uuid: 'ignored' }),
@@ -188,11 +218,79 @@ test('admin HTTP serves AppCore, enforces session permissions and masks configur
   assert.deepEqual(agentSettings, [{ agentUuid: uuid, key: 'LOCAL_ONLY', value: false, description: 'Agent-specific setting' }]);
   const chatKey = 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI';
   const chatBody = JSON.stringify({ value: 'test-key' });
-  assert.equal((await fetch(base + 'api/config/' + chatKey, { method: 'PUT', headers: auth, body: chatBody })).status, 400);
+  assert.equal((await fetch(base + 'api/config/' + chatKey, { method: 'PUT', headers: auth, body: chatBody })).status, 204);
+  assert.equal((await fetch(base + 'api/config/SKILL_OPENAI_CHAT_SERVER_URL_OPENAI', { method: 'PUT', headers: auth,
+    body: JSON.stringify({ value: 'https://openai.example.test' }) })).status, 400);
+  assert.deepEqual(globalSettings, [{ key: chatKey, description: '', value: 'test-key' }]);
   assert.equal((await fetch(base + `api/agents/${uuid}/config/${chatKey}`, { method: 'PUT', headers: auth, body: chatBody })).status, 204);
   assert.equal((await fetch(globalEndpoint, { method: 'DELETE', headers: { ...auth, cookie: `smith_admin_session=${viewer}` } })).status, 403);
   assert.equal((await fetch(globalEndpoint, { method: 'DELETE', headers: auth })).status, 204);
   assert.deepEqual(removedGlobals, ['AGENT_OPENAI_MODEL']);
+});
+
+test('configuration group routes are admin-only and support assignment without a setting value', async t =>
+{
+  t.mock.method(AdminSession.prototype, 'findUser', async token => ({ is_admin: token === 'admin' }));
+  const groups = new Map([['models', 'Models']]);
+  const assignments = [];
+  const duplicateLabel = Object.assign(new Error('Query failed'), { originalError: { code: '23505', constraint: 'config_group_label_unique' } });
+  t.mock.method(AdminConfigGroup.prototype, 'list', async () => Array.from(groups, ([key, label]) => ({ key, label })));
+  t.mock.method(AdminConfigGroup.prototype, 'create', async label =>
+  {
+    if (label === 'Models') throw duplicateLabel;
+    groups.set('custom', label);
+    return { key: 'custom', label };
+  });
+  t.mock.method(AdminConfigGroup.prototype, 'rename', async (key, label) =>
+  {
+    if (key === 'custom' && label === 'Models') throw duplicateLabel;
+    return groups.has(key) && Boolean(groups.set(key, label));
+  });
+  t.mock.method(AdminConfigGroup.prototype, 'move', async (key, direction) =>
+  {
+    if (!groups.has(key)) return null;
+    assert.deepEqual([key, direction], ['custom', 'up']);
+    return [{ key, label: groups.get(key) }, { key: 'models', label: groups.get('models') }];
+  });
+  t.mock.method(AdminConfigGroup.prototype, 'remove', async key => groups.delete(key));
+  t.mock.method(AdminConfigGroup.prototype, 'assign', async (key, groupKey) =>
+  {
+    if (groupKey !== null && !groups.has(groupKey)) return false;
+    assignments.push([key, groupKey]);
+    return true;
+  });
+  const server = new AdminServer();
+  await server.start('127.0.0.1', 0);
+  t.after(() => server.stop());
+  const origin = `http://127.0.0.1:${server.httpServer.address().port}/api/`;
+  const request = (path, method = 'GET', body, role = 'admin') => fetch(origin + path, { method, body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', 'x-smith-admin': '1', cookie: `smith_admin_session=${role}` } });
+  const assignment = 'config/AGENT_OPENAI_MODEL/group';
+  assert.equal((await request('config-groups', 'GET', undefined, 'viewer')).status, 403);
+  assert.equal((await request('config-groups', 'POST', { label: 'Custom' }, 'viewer')).status, 403);
+  assert.equal((await request(assignment, 'PUT', { groupKey: 'models' }, 'viewer')).status, 403);
+  assert.equal((await request('config-groups', 'POST', { label: ' ' })).status, 400);
+  const created = await request('config-groups', 'POST', { label: ' Custom ' });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await created.json(), { key: 'custom', label: 'Custom' });
+  const duplicateCreate = await request('config-groups', 'POST', { label: ' Models ' });
+  assert.equal(duplicateCreate.status, 409);
+  assert.deepEqual(await duplicateCreate.json(), { error: 'A configuration group with this name already exists.' });
+  assert.equal((await request('config-groups/custom', 'PATCH', { label: 'Models' })).status, 409);
+  assert.equal((await request('config-groups/custom', 'PATCH', { label: 'Renamed' })).status, 204);
+  assert.deepEqual(await (await request('config-groups')).json(), [{ key: 'models', label: 'Models' }, { key: 'custom', label: 'Renamed' }]);
+  const order = 'config-groups/custom/order';
+  assert.equal((await request(order, 'PATCH', { direction: 'up' }, 'viewer')).status, 403);
+  assert.equal((await request(order, 'PATCH', { direction: 'left' })).status, 400);
+  assert.equal((await request('config-groups/missing/order', 'PATCH', { direction: 'down' })).status, 404);
+  assert.deepEqual(await (await request(order, 'PATCH', { direction: 'up' })).json(),
+    [{ key: 'custom', label: 'Renamed' }, { key: 'models', label: 'Models' }]);
+  assert.equal((await request(assignment, 'PUT', { groupKey: 'custom' })).status, 204);
+  assert.equal((await request(assignment, 'PUT', { groupKey: null })).status, 204);
+  assert.equal((await request(assignment, 'PUT', {})).status, 400);
+  assert.equal((await request('config-groups/custom', 'DELETE')).status, 204);
+  assert.equal((await request(assignment, 'PUT', { groupKey: 'custom' })).status, 404);
+  assert.deepEqual(assignments, [['AGENT_OPENAI_MODEL', 'custom'], ['AGENT_OPENAI_MODEL', null]]);
 });
 
 test('imports renamed settings from old and new environment files', () =>
@@ -277,7 +375,7 @@ test('shared connections keep configuration local and delegate avatar storage to
     { ...connection, agent_uuid: identity.uuid },
     { ...connection, agent_uuid: local.uuid },
   ] : []);
-  t.mock.method(AdminAgentOrder.prototype, 'updateOrder', async (uuids, previousUuids) =>
+  t.mock.method(DbQueryAdminAgentOrder.prototype, 'updateOrder', async (uuids, previousUuids) =>
   {
     assert.deepEqual(previousUuids, [local.uuid, identity.uuid]);
     order = uuids;
@@ -297,15 +395,22 @@ test('shared connections keep configuration local and delegate avatar storage to
       return { permissions: canWrite ? ['agent-admin:read', 'agent-admin:write'] : ['agent-admin:read'] };
     } },
   });
+  const agentPrefix = '/agent-labo';
+  remote.application.use((request, response, next) =>
+  {
+    if (!request.url.startsWith(`${agentPrefix}/`)) return response.sendStatus(404);
+    request.url = request.url.slice(agentPrefix.length);
+    next();
+  });
   remote.registerService(new AgentAdminServerComponent({ name: identity.name, agentUid: identity.uid }));
   await remote.start();
   t.after(() => remote.stop());
 
-  const admin = new AdminServer();
+  const admin = new AdminServer({ basePath: '/admin/' });
   await admin.start('127.0.0.1', 0);
   t.after(() => admin.stop());
-  const base = `http://127.0.0.1:${admin.httpServer.address().port}/api/`;
-  const endpoint = `http://127.0.0.1:${remote.httpServer.address().port}`;
+  const base = `http://127.0.0.1:${admin.httpServer.address().port}/admin/api/`;
+  const endpoint = `http://127.0.0.1:${remote.httpServer.address().port}${agentPrefix}/`;
   const headers = { 'content-type': 'application/json', 'x-smith-admin': '1', cookie: `smith_admin_session=${session}` };
   const send = (path, method, value) => fetch(base + path, { method, headers, body: JSON.stringify(value) });
   const read = path => fetch(base + path, { headers });
@@ -450,12 +555,12 @@ test('agent images use the registered database name when the physical name diffe
     await DbManager.removeDatabase('agent_smith');
   });
   const image = { content_type: 'image/png', content: Buffer.from('avatar') };
-  const rows = [image];
   const query = t.mock.method(DbConnector.prototype, 'query', async function ()
   {
     assert.equal(this.databaseName, 'agent_smith');
+    this._rowBuffer = [image];
+    this._rowBufferIndex = -1;
   });
-  t.mock.method(DbConnector.prototype, 'next', async () => rows.shift());
 
   assert.deepEqual(await new AgentImage().find('bcaea454-eee8-49b0-bff6-b6979a439bb0', 'avatar'), image);
   assert.equal(query.mock.callCount(), 1);
@@ -535,12 +640,12 @@ test('PostgreSQL persists navigation order for local and remote agents and rejec
   const client = await database.connect();
   try
   {
-    const order = new AdminAgentOrder();
+    const order = new DbQueryAdminAgentOrder();
     const original = [remote.uuid, local.uuid];
     const moved = [local.uuid, remote.uuid];
     assert.deepEqual((await new DbQueryAdminAgents().catalog()).agents.map(agent => agent.uuid), original);
-    assert.deepEqual(await Promise.all([order.updateOrder(moved, original), order.updateOrder(moved, original)]).then(results => results.sort()),
-      [false, true]);
+    assert.equal(await order.updateOrder(moved, original), true);
+    assert.equal(await order.updateOrder(moved, original), false);
     assert.deepEqual((await new DbQueryAdminAgents().catalog()).agents.map(agent => agent.uuid), moved);
     const { rows: [positions] } = await client.query(`SELECT
       (SELECT display_order FROM public.agent WHERE uuid = $1) AS local,
@@ -551,6 +656,60 @@ test('PostgreSQL persists navigation order for local and remote agents and rejec
       to_regclass('public.admin_agent_order') AS old_table`, moved);
     assert.deepEqual(positions, { local: 1, remote: 2, duplicate: null, local_created_at: local.created_at,
       remote_created_at: remote.created_at, old_table: null });
+  }
+  finally
+  {
+    await client.end();
+    await DbManager.removeDatabase(database.databaseName);
+    if (previous === undefined) delete process.env.AGENT_PG_DB;
+    else process.env.AGENT_PG_DB = previous;
+  }
+});
+
+test('PostgreSQL configuration groups preserve agent API settings and values after regrouping', async t =>
+{
+  const database = await PostgresTestDatabase.create(t);
+  if (!database) return;
+  const previous = process.env.AGENT_PG_DB;
+  process.env.AGENT_PG_DB = database.databaseName;
+  const url = new URL(database.connectionString);
+  DbManager.addDatabase({ name: database.databaseName, database: database.databaseName, host: url.hostname,
+    port: Number(url.port || 5432), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password) });
+  const client = await database.connect();
+  try
+  {
+    const { rows: [agent] } = await client.query("INSERT INTO public.agent (uid) VALUES ('config-groups-test') RETURNING uuid");
+    const configuredUrl = 'https://agent.example.test';
+    await new AgentAgentConfig().set(agent.uuid, 'AGENT_API_PUBLIC_URL', configuredUrl);
+    const configQuery = new DbQueryAdminAgentConfig();
+    const configGroups = new AdminConfigGroup();
+    const initial = await configGroups.list();
+    assert.deepEqual(initial.slice(0, 2).map(group => group.key), ['agent', 'models']);
+    assert.deepEqual(await configGroups.move('agent', 'up'), initial);
+    assert.equal(await configGroups.move('missing', 'down'), null);
+    assert.deepEqual((await configGroups.move('models', 'up')).slice(0, 2), [initial[1], initial[0]]);
+    const { rows: order } = await client.query('SELECT key, display_order FROM public.config_group ORDER BY display_order LIMIT 2');
+    assert.deepEqual(order, [{ key: 'models', display_order: 1 }, { key: 'agent', display_order: 2 }]);
+    for (const context of [null, agent.uuid])
+    {
+      const rows = await configQuery.list(context);
+      assert.deepEqual([...new Set(rows.map(row => row.group?.key))].slice(0, 2), ['models', 'agent']);
+    }
+    assert.deepEqual(await configGroups.move('models', 'down'), initial);
+    const customGroup = await configGroups.create('Custom');
+    assert.deepEqual((await configGroups.list()).at(-1), customGroup);
+    assert.equal(await configGroups.assign('AGENT_ADMIN_API_ENABLED', customGroup.key), true);
+    assert.equal(await configGroups.assign('AGENT_API_PUBLIC_URL', customGroup.key), true);
+    assert.equal(await configGroups.rename(customGroup.key, 'Renamed'), true);
+    const moved = (await configQuery.list(agent.uuid)).find(row => row.key === 'AGENT_ADMIN_API_ENABLED');
+    assert.deepEqual([moved.group, moved.isAgentApi], [{ ...customGroup, label: 'Renamed', displayOrder: initial.length + 1 }, true]);
+    assert.equal(await configGroups.remove(customGroup.key), true);
+    const ungrouped = await configQuery.list(agent.uuid);
+    assert.equal(ungrouped.find(row => row.key === 'AGENT_ADMIN_API_ENABLED').group, null);
+    const publicUrl = ungrouped.find(row => row.key === 'AGENT_API_PUBLIC_URL');
+    assert.deepEqual([publicUrl.group, publicUrl.value], [null, configuredUrl]);
+    assert.equal(await configGroups.assign('AGENT_API_PUBLIC_URL', customGroup.key), false);
+    assert.ok(!(await configQuery.list(null)).some(row => row.key === 'AGENT_ADMIN_API_ENABLED'));
   }
   finally
   {
@@ -600,7 +759,7 @@ test('PostgreSQL configuration reads current values and restores inheritance aft
       .every(key => seeded.some(row => row.key === key && row.group)));
     assert.ok(seeded.some(row => row.key === 'AGENT_ADMIN_API_ENABLED' && row.group?.key === 'agent-api'));
     assert.ok(!(await configQuery.list(null)).some(row => row.key === 'AGENT_ADMIN_API_ENABLED'));
-    assert.ok(seeded.every(row => !AgentConfig.isAgentOnly(row.key)));
+    assert.ok((await configQuery.list(null)).every(row => !AgentConfig.isAgentOnly(row.key)));
     assert.equal(seeded.find(row => row.key === 'AGENT_OPENAI_MODEL').description, 'Primary model');
     assert.equal(seeded.find(row => row.key === 'AGENT_MEMORY_MAX_RETENTION_MS').description, 'Short-term memory retention (ms)');
     assert.ok(seeded.every(row => row.key !== 'SMITH_AGENT_NAME'));
@@ -613,14 +772,28 @@ test('PostgreSQL configuration reads current values and restores inheritance aft
       'SKILL_TEXT_OPENAI_MODEL', 'SKILL_TEXT_OPENAI_URL', 'SKILL_TEXT_OPENAI_KEY',
     ]);
     const chatKey = 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI';
+    const [globalChat] = await new DbQueryAgentConfig().list(null, [chatKey]);
+    assert.deepEqual([globalChat.is_global, globalChat.has_global_value], [true, false]);
+    await global.setValue(chatKey, 'test-global-key');
     await local.set(agent.uuid, chatKey, 'test-key');
     const chat = (await configQuery.list(agent.uuid)).find(row => row.key === chatKey);
-    assert.deepEqual([chat.group.label, chat.isGlobal, chat.secret, chat.value], ['Skill : OpenAI Chat', false, true, null]);
-    assert.deepEqual(await new DbQueryAgentConfig().list(null, [chatKey]), []);
+    assert.deepEqual([chat.group.label, chat.isGlobal, chat.secret, chat.value], ['Skill : OpenAI Chat', true, true, null]);
+    const agentConfig = new AgentConfig(agent.uuid);
+    assert.deepEqual(await agentConfig.read([chatKey]), { [chatKey]: 'test-key' });
+    await local.reset(agent.uuid, chatKey);
+    assert.deepEqual(await agentConfig.read([chatKey]), { [chatKey]: 'test-global-key' });
     await global.describe('CUSTOM_SETTING', 'Custom setting');
     assert.deepEqual((await configQuery.list(null)).slice(-1).map(row => [row.key, row.group]), [
       ['CUSTOM_SETTING', null],
     ]);
+    await global.setValue('CUSTOM_SETTING', null);
+    const runtimeConfig = new DbQueryAgentConfig();
+    const [jsonNull] = await runtimeConfig.list(null, ['CUSTOM_SETTING']);
+    assert.equal(jsonNull.has_global_value, true);
+    assert.equal(jsonNull.global_value, null);
+    await global.setValue('CUSTOM_SETTING', undefined);
+    const [unset] = await runtimeConfig.list(null, ['CUSTOM_SETTING']);
+    assert.equal(unset.has_global_value, false);
     await global.set('AGENT_OPENAI_STREAM', 'Streaming', true);
     assert.equal(await global.setValue('AGENT_OPENAI_STREAM', false), true);
     const [updated] = await new DbQueryAgentConfig().list(null, ['AGENT_OPENAI_STREAM']);

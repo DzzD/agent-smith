@@ -66,3 +66,46 @@
     justify-content: end;
     gap: 7px;
 }
+
+[data-appcore-class~="components.base.admin-popup"] .admin-list-row
+{
+    display: grid;
+    grid-auto-rows: minmax(39px, auto);
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 13px 14px;
+    border: 0;
+    text-align: start;
+    background: var(--color-surface);
+}
+
+[data-appcore-class~="components.base.admin-popup"] .admin-list-row + .admin-list-row
+{
+    border-top: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.base.admin-popup"] .admin-list-row:hover,
+[data-appcore-class~="components.base.admin-popup"] .admin-list-row:is([aria-pressed="true"], :has(> [aria-pressed="true"]))
+{
+    background: #fff7ef;
+}
+
+[data-appcore-class~="components.base.admin-popup"] .admin-list-row:is([aria-pressed="true"], :has(> [aria-pressed="true"]))
+{
+    box-shadow: inset 3px 0 var(--admin-action);
+}
+
+@media (max-width: 700px)
+{
+    [data-appcore-class~="components.base.admin-popup"].admin-popup-mobile-fit
+    {
+        inset: 16px !important;
+        width: min(480px, calc(100vw - 32px)) !important;
+        height: fit-content;
+        max-height: calc(100dvh - 32px);
+        margin: auto;
+        overflow: auto;
+    }
+}

@@ -24,9 +24,32 @@ La commande `admin add-user` lit le mot de passe sur l’entrée standard. Saisi
 
 Ouvre `http://127.0.0.1:31750/` ou adapte l’adresse à `AGENT_ADMIN_HTTP_HOST` et `AGENT_ADMIN_HTTP_PORT` dans le `.env` racine. La console liste les agents de la base configurée. Les administrateurs peuvent écrire dans la configuration et gérer les comptes. Les autres comptes ont un accès en lecture, avec les secrets masqués. Les comptes de la console ont leurs propres sessions, valables 30 jours.
 
+Pour monter la console sous un préfixe, définis par exemple `AGENT_ADMIN_HTTP_BASE_PATH=/outils/admin`. La console, ses ressources et son API sont alors servies sous `/outils/admin/`, et le cookie de session est limité à ce chemin. Le proxy inverse doit transmettre le préfixe sans le modifier.
+
+Si le proxy retire le préfixe avant de transmettre les requêtes, laisse Agent Smith monté à la racine (valeur par défaut). Dans ce cas, le proxy doit rediriger l’URL publique sans slash final vers `/outils/admin/` et faire suivre toutes les requêtes sous ce préfixe, y compris celles de l’API. Le cookie est alors émis avec `Path=/`.
+
 Après l’import, le `.env` de l’exemple sert au démarrage (identité et adresse HTTP). Les clés historiques sont reprises en base. Une valeur d’agent prime sur la valeur globale, y compris `false`, `0` et `""`. Les getters asynchrones d’`AgentConfig` lisent PostgreSQL à la volée. Dans l’exemple, les modifications de l’URL, de la clé, du modèle et du streaming du LLM sont prises en compte au prochain appel. Les réglages utilisés pour initialiser les skills et les connexions sont lus au démarrage.
 
 Sans surcharge par agent, une valeur globale absente, `null` ou `""` laisse l’environnement de l’agent s’appliquer. Les valeurs globales `false` et `0` restent prioritaires.
+
+Pour les fournisseurs du groupe **Skill : OpenAI Chat**, les URL et les clés API sont lues uniquement en base. Après `npm run db:update`, renseigne les clés partagées (`SKILL_OPENAI_CHAT_SERVER_KEY_*`) dans la configuration globale ; une clé propre à un agent reste prioritaire. Les URL se configurent par agent. Les URL officielles d’OpenAI, Mistral, Mammouth et DeepSeek sont préremplies si elles sont absentes ; l’URL du Labo reste à renseigner.
+
+## Canal Email
+
+Applique `npm run db:update`, puis renseigne le groupe **Skill : Email** dans la configuration de l’agent : adresse de la boîte,
+serveurs IMAP et SMTP, identifiant et mot de passe (ou mot de passe d’application). Les ports par défaut sont 993 et 465 avec TLS
+implicite ; les autres ports utilisent STARTTLS. Les mêmes clés `SKILL_EMAIL_*` sont utilisables depuis l’environnement.
+
+Email ne bloque pas le démarrage de l’agent. Il relit ses réglages à chaque tentative et réessaie après dix secondes en cas d’échec.
+Le premier relevé prend les mails non lus dans `INBOX`, puis les nouveaux mails. La lecture et les recherches ne les marquent pas comme lus.
+
+`SKILL_EMAIL_WHITELIST` est une liste JSON de contacts `{ "fullname": "Alice", "email": "alice@example.com" }`. Elle sert d’annuaire
+pour le canal et filtre les expéditeurs en réception, en liste et en recherche. Absente, elle autorise tous les expéditeurs ; `[]` n’en autorise aucun.
+Ce filtre ne s’applique pas aux destinataires sortants.
+
+Le skill propose `email_list`, `email_search`, `email_get` et `email_send`. Utilise le `mailRef` d’un résultat ou d’un mail reçu pour le lire
+ou y répondre ; les pièces jointes passent par les fichiers temporaires. Smith retrouve le stream via `In-Reply-To` puis `References` dans
+les événements email reçus et envoyés. En l’absence de correspondance dans la même boîte, il ouvre un nouveau stream.
 
 ## Delegated task progress
 

@@ -1,0 +1,174 @@
+[data-appcore-class~="components.config-groups.config-groups-popup"]
+{
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+}
+
+.config-group-fields
+{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: min(420px, max(0px, calc(100dvh - 144px)));
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--color-border);
+}
+
+.config-group-catalog, .config-group-detail
+{
+    min-width: 0;
+    min-height: 0;
+    padding: 16px;
+}
+
+.config-group-catalog
+{
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 12px;
+}
+
+.config-group-detail
+{
+    border-inline-start: 1px solid var(--color-border);
+    background: var(--color-background);
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.config-group-catalog > h3, .config-group-detail > h3
+{
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.config-group-detail > form
+{
+    margin-top: 14px;
+}
+
+.config-group-scroll
+{
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.config-group-list:not(:empty)
+{
+    border: 1px solid var(--color-border);
+}
+
+[data-appcore-class~="components.config-groups.config-groups-popup"] .config-group-row
+{
+    grid-template-columns: minmax(0, 1fr) repeat(2, 32px);
+    grid-auto-rows: 32px;
+    gap: 4px;
+    padding: 14px 8px 14px 14px;
+}
+
+.config-group-option > span
+{
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.config-group-row button
+{
+    height: 32px;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.config-group-row .config-group-option
+{
+    width: 100%;
+    text-align: start;
+}
+
+.config-group-row .config-group-order
+{
+    display: grid;
+    place-items: center;
+    width: 32px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+}
+
+.config-group-row .config-group-order:hover:not(:disabled)
+{
+    background: var(--color-background);
+}
+
+.config-group-order img
+{
+    width: 16px;
+    height: 16px;
+}
+
+.config-group-footer
+{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border);
+}
+
+.config-group-detail .dialog-actions
+{
+    flex-wrap: wrap;
+}
+
+.config-group-detail [data-remove-group]
+{
+    margin-inline-end: auto;
+}
+
+.config-group-confirm
+{
+    padding: 10px;
+    border: 1px solid var(--admin-red);
+    background: var(--color-surface);
+}
+
+.config-group-confirm > p
+{
+    margin-top: 0;
+}
+
+@media (width > 700px)
+{
+    .config-group-fields:has(> [data-group-detail]:not([hidden]))
+    {
+        grid-template-columns: minmax(0, 1fr) minmax(256px, 340px);
+    }
+}
+
+@media (max-width: 700px)
+{
+    .config-group-fields
+    {
+        height: min(520px, max(0px, calc(100dvh - 144px)));
+    }
+
+    .config-group-fields:has(> [data-group-detail]:not([hidden]))
+    {
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .config-group-detail
+    {
+        border-inline-start: 0;
+        border-top: 1px solid var(--color-border);
+    }
+}
+

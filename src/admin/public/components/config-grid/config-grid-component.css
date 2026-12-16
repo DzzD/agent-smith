@@ -48,6 +48,12 @@
     table-layout: fixed;
 }
 
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-group thead th
+{
+    background-color: var(--admin-sidebar-active);
+    color: var(--color-surface);
+}
+
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-group-title
 {
     color: var(--color-text);
@@ -84,6 +90,7 @@
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-value
 {
     display: inline-block;
+    font: inherit;
     overflow-wrap: anywhere;
 }
 
@@ -92,16 +99,23 @@
     display: none;
 }
 
+[data-appcore-class~="components.config-grid.config-grid-component"] .is-effective-value :is(.setting-value, .setting-value-form > input, [data-zone="label"])
+{
+    color: var(--admin-blue);
+    font-weight: 700;
+}
+
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-form
 {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: start;
 }
 
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-form > :is(input, [data-appcore-class~="app.js.select-component"])
 {
-    flex: 1;
+    flex: 1 1 85px;
 }
 
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-value-error
@@ -109,21 +123,24 @@
     margin: 5px 0 0;
 }
 
-[data-appcore-class~="components.config-grid.config-grid-component"] [data-remove]
-{
-    min-width: 0;
-}
-
-[data-appcore-class~="components.config-grid.config-grid-component"] [data-remove] .button-icon
-{
-    margin: 0;
-}
-
-[data-appcore-class~="components.config-grid.config-grid-component"] .setting-delete-confirmation
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-actions
 {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
     gap: 6px;
-    margin-top: 8px;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-actions button
+{
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+}
+
+[data-appcore-class~="components.config-grid.config-grid-component"] .setting-actions .button-icon
+{
+    margin: 0;
 }

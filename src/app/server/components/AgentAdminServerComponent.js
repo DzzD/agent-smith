@@ -2,7 +2,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { AgentAgent } from '../../db/models/AgentAgent.js';
 import { AgentImage } from '../../db/models/AgentImage.js';
-import { DbQueryAdminAgentConfig } from '../../../admin/db/DbQueryAdminAgentConfig.js';
+import { DbQueryAdminAgentConfig } from '../../../admin/db/queries/DbQueryAdminAgentConfig.js';
 import { ServerComponent } from '../ServerComponent.js';
 
 export class AgentAdminServerComponent extends ServerComponent

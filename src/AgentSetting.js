@@ -41,6 +41,11 @@ const sections = {
       accessToken: 'SKILL_MATRIX_ACCESS_TOKEN', deviceId: 'SKILL_MATRIX_DEVICE_ID',
       storagePath: 'SKILL_MATRIX_STORAGE_PATH', autoAcceptInvites: 'SKILL_MATRIX_AUTO_ACCEPT_INVITES',
     },
+    email: {
+      address: 'SKILL_EMAIL_ADDRESS', username: 'SKILL_EMAIL_USERNAME', password: 'SKILL_EMAIL_PASSWORD',
+      imapHost: 'SKILL_EMAIL_IMAP_HOST', imapPort: 'SKILL_EMAIL_IMAP_PORT', smtpHost: 'SKILL_EMAIL_SMTP_HOST', smtpPort: 'SKILL_EMAIL_SMTP_PORT',
+      whitelist: 'SKILL_EMAIL_WHITELIST',
+    },
     webChat: {
       url: 'SKILL_WEBCHAT_UPSTREAM_API_URL', login: 'SKILL_WEBCHAT_LOGIN', password: 'SKILL_WEBCHAT_PASSWORD',
       maxBodySizeBytes: 'SKILL_WEBCHAT_MAX_BODY_SIZE_BYTES',
@@ -62,11 +67,11 @@ const sections = {
     youtube: { url: 'SKILL_YOUTUBE_URL', apiKey: 'SKILL_YOUTUBE_KEY' },
     openAIChat: {
       labo: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_LABO', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_LABO' },
-      openAI: { apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI' },
-      lmStudio: { apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_LMSTUDIO' },
+      openAI: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_OPENAI', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_OPENAI' },
+      local: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_LOCAL', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_LOCAL' },
       mistral: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_MISTRAL', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_MISTRAL' },
-      mammouth: { apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_MAMMOUTH' },
-      deepSeek: { apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_DEEPSEEK' },
+      mammouth: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_MAMMOUTH', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_MAMMOUTH' },
+      deepSeek: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_DEEPSEEK', apiKey: 'SKILL_OPENAI_CHAT_SERVER_KEY_DEEPSEEK' },
       runPod: { url: 'SKILL_OPENAI_CHAT_SERVER_URL_RUNPOD' },
     },
   },
@@ -76,7 +81,6 @@ const sqlConnectionErrors = /^(?:08[0-9A-Z]{3}|57P0[123]|ECONNREFUSED|ECONNRESET
 const defaults = {
   SKILL_EMBEDDING_OPENAI_MODEL: 'text-embedding-3-small',
   SKILL_MISTRAL_OCR_MODEL: 'mistral-ocr-latest',
-  SKILL_OPENAI_CHAT_SERVER_URL_MISTRAL: 'https://api.mistral.ai/',
 };
 const agentDefaults = {
   agentUid: '',
@@ -299,7 +303,11 @@ export class AgentSetting
       if (!sqlConnectionErrors.test(error.originalError?.code ?? error.cause?.code ?? error.code ?? '')
         && !/timeout exceeded when trying to connect/i.test(error.originalError?.message ?? error.message)) throw error;
     }
-    const readKey = key => Object.hasOwn(values, key) ? values[key] : AgentConfig.readEnvironment(key, this.#env) ?? defaults[key];
+    const readKey = key =>
+    {
+      if (Object.hasOwn(values, key) || key.startsWith('SKILL_OPENAI_CHAT_SERVER_')) return values[key];
+      return AgentConfig.readEnvironment(key, this.#env) ?? defaults[key];
+    };
     const resolve = branch => Object.fromEntries(Object.entries(branch).map(([name, field]) =>
     {
       if (typeof field === 'string') return [name, readKey(field)];
