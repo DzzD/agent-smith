@@ -75,14 +75,18 @@ test('Email lists IMAP summaries by whitelist and loads the selected message and
 test('Email starts despite a connection failure, then uses updated settings after ten seconds', async context =>
 {
   context.mock.timers.enable({ apis: ['setTimeout'] });
-  context.mock.method(console, 'warn', () => {});
+  const warn = context.mock.method(console, 'warn', () => {});
   const configuration = { ...settings };
   const client = new EmailClient({ settings: configuration });
   const verify = context.mock.method(client, 'verifySmtp', async config =>
   {
     if (config.password === settings.password) throw new Error('SMTP authentication failed');
   });
-  const receive = context.mock.method(client, 'receive', async () => null);
+  const receive = context.mock.method(client, 'receive', async config =>
+  {
+    if (config.password === 'updated') throw new Error('IMAP connection failed');
+    return null;
+  });
   const input = new EmailInput({ emailClient: client });
   try
   {
@@ -90,6 +94,7 @@ test('Email starts despite a connection failure, then uses updated settings afte
     await setImmediate();
     assert.equal(input.isAvailable(), false);
     assert.equal(verify.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /SMTP verification/);
     configuration.password = 'updated';
     context.mock.timers.tick(9999);
     assert.equal(verify.mock.callCount(), 1);
@@ -97,6 +102,11 @@ test('Email starts despite a connection failure, then uses updated settings afte
     await setImmediate();
     assert.equal(verify.mock.callCount(), 2);
     assert.equal(receive.mock.callCount(), 1);
+    assert.equal(input.isAvailable(), false);
+    assert.match(warn.mock.calls[1].arguments[0], /IMAP receive/);
+    configuration.password = 'working';
+    context.mock.timers.tick(10_000);
+    await setImmediate();
     assert.equal(input.isAvailable(), true);
   }
   finally
@@ -104,7 +114,7 @@ test('Email starts despite a connection failure, then uses updated settings afte
     await input.stop();
   }
   context.mock.timers.tick(10_000);
-  assert.equal(verify.mock.callCount(), 2);
+  assert.equal(verify.mock.callCount(), 3);
 });
 
 test('Incoming Email keeps the known stream, stores attachments, and ignores replays', async context =>

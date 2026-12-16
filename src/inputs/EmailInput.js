@@ -41,6 +41,7 @@ export class EmailInput extends AgentInput
 
   async #receive()
   {
+    let stage = 'configuration';
     try
     {
       const config = await this.emailClient.refreshSettings();
@@ -49,8 +50,10 @@ export class EmailInput extends AgentInput
         this.#available = false;
         return;
       }
+      stage = 'SMTP verification';
       await this.emailClient.verifySmtp(config);
       if (!this.#running) return;
+      stage = 'IMAP receive';
       this.#cursor = await this.emailClient.receive(config, this.#cursor, async (message, currentConfig) =>
       {
         if (!this.#running) return;
@@ -62,7 +65,7 @@ export class EmailInput extends AgentInput
     catch (error)
     {
       this.#available = false;
-      console.warn('[EmailInput] Mailbox unavailable; retrying in 10 seconds.', error.code ?? error.name);
+      console.warn(`[EmailInput] Mailbox unavailable (${stage}); retrying in 10 seconds.`, error.code ?? error.name);
     }
     finally
     {
