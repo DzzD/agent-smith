@@ -611,25 +611,8 @@ ${triggerState}</runtime_protocol>
   {
     return new MemoryEngine({
       agent: this,
-      settings: this.settings.runtime.liveModel ? this.settings : null,
-      agentUuid: this.eventManager?.agentUuid,
-      embeddingClient: this.skills.get('MemorySkill')?.openAIClient ?? this.skills.get('AgentContextSkill').embeddingClient,
-      llm: new OpenAIChatCompletion({
-        url: this.openAIUrl ?? undefined,
-        apiKey: this.openAIKey,
-        request: { model: 'qwen3.6-35b-a3b-scw' },
-        logPrompt: false,
-      }),
+      settings: this.settings,
       estimateTokens: (content) => this.openAIClient.getContextTokenSize({ input: [{ role: 'user', content }] }),
-      maxRetentionMs: this.memoryMaxRetentionMs,
-      maxTokens: this.memoryMaxTokens,
-      mediumMaxRetentionMs: this.mediumMemoryMaxRetentionMs,
-      mediumMaxTokens: this.mediumMemoryMaxTokens,
-      recallMaxTokens: this.memoryRecallMaxTokens,
-      recallMaxRecentMessages: this.memoryRecallMaxRecentMessages,
-      recallCacheMaxEntries: this.memoryRecallCacheMaxEntries,
-      recallResultLimit: this.memoryRecallResultLimit,
-      recallMinimumScore: this.memoryRecallMinimumScore,
     });
   }
 

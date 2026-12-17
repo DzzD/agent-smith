@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { Agent } from '../src/Agent.js';
+import { AgentSetting } from '../src/AgentSetting.js';
 import { OpenAIChatCompletion } from '../src/net/client/openai/OpenAIChatCompletion.js';
 import { OpenAIClientSkill } from '../src/skills/beta/OpenAIClientSkill.js';
 
@@ -103,33 +105,37 @@ test('OpenAIChatCompletion can send a prompt without logging it', async (context
   assert.equal(postJson.mock.calls[0].arguments[1].messages[0].content, 'Private test context');
 });
 
-test('Agent uses a separate memory model without logging memory prompts or responses', async (contextTest) =>
+test('Agent uses a separate memory client without logging memory prompts or responses', async (contextTest) =>
 {
-  const agent = new Agent({ openAIKey: 'test-key' });
+  const settings = new AgentSetting({ env: {
+    AGENT_OPENAI_KEY: 'test-key', AGENT_OPENAI_MODEL: 'agent-model',
+    AGENT_MEMORY_MODEL_URL: 'https://memory.example.test/', AGENT_MEMORY_MODEL_NAME: 'memory-model',
+  } });
+  const agent = new Agent(await settings.prepare());
   const debug = contextTest.mock.method(console, 'debug', () => {});
   const payload = {
     choices: [{ message: { role: 'assistant', content: '{"fact":null}' }, finish_reason: 'stop' }],
     usage: { prompt_tokens: 42, completion_tokens: 5 },
   };
   const fetch = contextTest.mock.method(globalThis, 'fetch', async () => Response.json(payload));
-  const options = {
-    messages: [{ role: 'user', content: JSON.stringify({ event: { content: 'Memory input' } }) }],
-    response_format: { type: 'json_object' },
-  };
 
   await agent.createOpenAIClient().generate({ instructions: 'Agent instructions', input: 'Conversation context' });
   const logs = debug.mock.calls.map(({ arguments: [text] }) => text);
   assert.ok(logs.some((text) => text.includes('OPENAI MESSAGES')));
   assert.ok(logs.includes('Agent instructions'));
   assert.ok(logs.includes('Conversation context'));
-  await agent.createMemoryEngine().llm.generate(options);
+  const engine = agent.createMemoryEngine();
+  contextTest.after(() => engine.stop());
+  await engine.start();
+  const event = { type: 'input_message', channel: 'webchat', stream: 'demo', content: 'Memory input' };
+  engine.injectEvent(event);
+  await setImmediate();
 
   const foreground = JSON.parse(fetch.mock.calls[0].arguments[1].body);
   const { messages, model } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
   assert.equal(foreground.model, agent.openAIModel);
-  assert.equal(model, 'qwen3.6-35b-a3b-scw');
-  assert.notEqual(model, foreground.model);
-  assert.deepEqual(messages, options.messages);
+  assert.equal(model, 'memory-model');
+  assert.deepEqual(JSON.parse(messages.at(-1).content), { event });
   assert.equal(debug.mock.callCount(), logs.length);
 });
 

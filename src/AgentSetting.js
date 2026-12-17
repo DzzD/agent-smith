@@ -34,6 +34,7 @@ const sections = {
       stream: 'AGENT_OPENAI_STREAM',
       maxContextSize: 'AGENT_OPENAI_MAX_CONTEXT_LENGTH',
     },
+    memoryModel: { url: 'AGENT_MEMORY_MODEL_URL', apiKey: 'AGENT_MEMORY_MODEL_KEY', model: 'AGENT_MEMORY_MODEL_NAME' },
   },
   skill: {
     matrix: {
@@ -113,7 +114,7 @@ const agentDefaults = {
   httpHost: '127.0.0.1',
   httpPort: 31749,
 };
-const runtimeSections = { agent: agentFields, memory: sections.memory, client: sections.client };
+const runtimeSections = { agent: agentFields, memory: sections.memory, client: { model: sections.client.model } };
 
 export class AgentSetting
 {
@@ -149,6 +150,11 @@ export class AgentSetting
   forAgent(agentUuid)
   {
     return new AgentSetting({ agentUuid, env: this.#env });
+  }
+
+  get agentUuid()
+  {
+    return this.#agentUuid;
   }
 
   set agentUuid(agentUuid)

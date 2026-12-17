@@ -64,13 +64,21 @@ export class MemoryEngine
   #recallRevision;
   #recallWorker = null;
   #embeddingSignature;
+  #embeddingClient;
   #consolidationJobs = new Set();
 
   constructor({
-    llm, estimateTokens, maxRetentionMs, maxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens, agentUuid = null,
-    mediumMaxRetentionMs = 30 * 86400000, mediumMaxTokens = maxTokens, agent = null, embeddingClient = null,
-    recallMaxRecentMessages = 6, recallMaxTokens = maxTokens, recallCacheMaxEntries = 100, recallResultLimit = 5, recallMinimumScore = 0.45,
     settings = null,
+    llm, estimateTokens, agentUuid = settings?.agentUuid ?? null, agent = null, embeddingClient = null,
+    maxRetentionMs = settings?.runtime.state.memoryMaxRetentionMs,
+    maxTokens = settings?.runtime.state.memoryMaxTokens, maxRecentEvents = 10, maxRecentTokens = maxTokens,
+    mediumMaxRetentionMs = settings?.runtime.state.mediumMemoryMaxRetentionMs ?? 30 * 86400000,
+    mediumMaxTokens = settings?.runtime.state.mediumMemoryMaxTokens ?? maxTokens,
+    recallMaxRecentMessages = settings?.runtime.state.memoryRecallMaxRecentMessages ?? 6,
+    recallMaxTokens = settings?.runtime.state.memoryRecallMaxTokens ?? maxTokens,
+    recallCacheMaxEntries = settings?.runtime.state.memoryRecallCacheMaxEntries ?? 100,
+    recallResultLimit = settings?.runtime.state.memoryRecallResultLimit ?? 5,
+    recallMinimumScore = settings?.runtime.state.memoryRecallMinimumScore ?? 0.45,
   })
   {
     if (!Number.isSafeInteger(maxRetentionMs) || maxRetentionMs <= 0)
@@ -122,13 +130,19 @@ export class MemoryEngine
     this.mediumMaxTokens = mediumMaxTokens;
     this.agent = agent;
     this.agentUuid = agentUuid;
-    this.embeddingClient = embeddingClient;
+    this.#embeddingClient = embeddingClient;
     this.settings = settings;
     this.recallMaxRecentMessages = recallMaxRecentMessages;
     this.recallMaxTokens = recallMaxTokens;
     this.recallCacheMaxEntries = recallCacheMaxEntries;
     this.recallResultLimit = recallResultLimit;
     this.recallMinimumScore = recallMinimumScore;
+  }
+
+  get embeddingClient()
+  {
+    if (this.#embeddingClient || this.settings?.runtime.liveModel) return this.#embeddingClient;
+    return this.agent?.skills.get('MemorySkill')?.openAIClient ?? this.agent?.skills.get('AgentContextSkill')?.embeddingClient ?? null;
   }
 
   getModelCallOptions()
@@ -144,16 +158,16 @@ export class MemoryEngine
     let llm = this.llm;
     if (this.settings)
     {
-      const { model } = this.settings.client;
-      const [url, apiKey] = await Promise.all([model.url, model.apiKey]);
-      llm = new OpenAIChatCompletion({ url, apiKey, request: this.llm.request, logPrompt: this.llm.logPrompt });
+      const { url, apiKey, model } = await this.settings.client.memoryModel;
+      if (!url || !model) throw new Error('MemoryEngine requires AGENT_MEMORY_MODEL_URL and AGENT_MEMORY_MODEL_NAME.');
+      llm = new OpenAIChatCompletion({ url, apiKey, request: { model }, logPrompt: false });
     }
     return await llm.generate({ ...this.getModelCallOptions(), messages, response_format: { type: 'json_object' }, signal });
   }
 
   async #refreshMemoryLimits()
   {
-    if (!this.settings) return;
+    if (!this.settings?.runtime.liveModel) return;
     const state = await this.settings.refreshRuntime();
     this.maxRetentionMs = state.memoryMaxRetentionMs;
     this.maxTokens = state.memoryMaxTokens;
@@ -172,8 +186,9 @@ export class MemoryEngine
 
   async #readEmbeddingClient()
   {
-    if (!this.settings) return this.embeddingClient;
+    if (!this.settings?.runtime.liveModel) return this.embeddingClient;
     const { client } = await this.agent.skills.get('AgentContextSkill').readEmbeddingSettings();
+    this.#embeddingClient = client;
     return client;
   }
 
@@ -358,7 +373,7 @@ export class MemoryEngine
 
   scheduleRecall(event, recentEvents)
   {
-    if (!this.agentUuid || (!this.settings && !this.embeddingClient)) return;
+    if (!this.agentUuid || (!this.settings?.runtime.liveModel && !this.embeddingClient)) return;
     const key = JSON.stringify([event.channel, event.stream]);
     if (!this.#recallStreams.has(key)) this.#recallStreams.set(key, { keywords: new Map(), references: new Map(), block: undefined });
     const request = { event, recentEvents };

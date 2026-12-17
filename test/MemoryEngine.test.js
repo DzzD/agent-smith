@@ -3,10 +3,13 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentInput } from '../src/AgentInput.js';
+import { AgentSetting } from '../src/AgentSetting.js';
 import { AgentAgent } from '../src/app/db/models/AgentAgent.js';
 import { AgentEvent } from '../src/app/db/models/AgentEvent.js';
 import { AgentMemory } from '../src/app/db/models/AgentMemory.js';
+import { DbQueryAgentConfig } from '../src/app/db/queries/DbQueryAgentConfig.js';
 import { MemoryEngine } from '../src/MemoryEngine.js';
+import { OpenAIChatCompletion } from '../src/net/client/openai/OpenAIChatCompletion.js';
 import { MemorySkill } from '../src/skills/core/MemorySkill.js';
 
 test('consolidates only injected memories asynchronously and reserves overlapping batches across streams', async (t) =>
@@ -302,6 +305,72 @@ test('MemoryEngine waits for events, processes FIFO asynchronously, and caches i
   await otherEngine.stop();
 });
 
+test('MemoryEngine reads its limits and rereads its model and provider settings on each event', async (t) =>
+{
+  const values = new Map([
+    ['AGENT_OPENAI_URL', 'https://primary.example.test/'],
+    ['AGENT_OPENAI_KEY', 'primary-key'],
+    ['AGENT_OPENAI_MODEL', 'primary-model'],
+    ['AGENT_MEMORY_MODEL_URL', 'https://memory.example.test/'],
+    ['AGENT_MEMORY_MODEL_KEY', 'memory-key'],
+    ['AGENT_MEMORY_MODEL_NAME', 'memory-model'],
+    ['AGENT_MEMORY_MAX_TOKENS', 900],
+    ['AGENT_MEMORY_RECALL_RESULT_LIMIT', 3],
+  ]);
+  const query = t.mock.method(DbQueryAgentConfig.prototype, 'list', async (_uuid, keys) => keys.filter(key => values.has(key))
+    .map(key => ({ key, value: values.get(key), source: 'agent' })));
+  const requests = [];
+  const report = t.mock.method(console, 'error', () => {});
+  t.mock.method(OpenAIChatCompletion.prototype, 'generate', async function ()
+  {
+    requests.push([this.url, this.apiKey, this.request.model]);
+    return { assistant_text: '{"fact":null}' };
+  });
+  const settings = new AgentSetting({ agentUuid: 'agent-uuid', env: {} });
+  const agent = new Agent(await settings.prepare());
+  const loadMemory = t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  const engine = agent.createMemoryEngine();
+  assert.equal(engine.settings, settings);
+  assert.equal(engine.llm, undefined);
+  assert.equal(engine.maxTokens, 900);
+  assert.equal(engine.recallResultLimit, 3);
+  await engine.start();
+  assert.deepEqual(loadMemory.mock.calls[0].arguments, ['agent-uuid']);
+  t.after(() => engine.stop());
+  const sendEvent = async () =>
+  {
+    engine.injectEvent({ type: 'output_message', channel: 'webchat', stream: 'demo', text: 'Remember this' });
+    await setImmediate();
+  };
+
+  await sendEvent();
+  values.set('AGENT_MEMORY_MODEL_URL', 'https://other-memory.example.test/');
+  values.set('AGENT_MEMORY_MODEL_KEY', 'other-memory-key');
+  values.set('AGENT_MEMORY_MODEL_NAME', 'other-memory-model');
+  values.set('AGENT_MEMORY_MAX_TOKENS', 600);
+  values.set('AGENT_MEMORY_RECALL_RESULT_LIMIT', 2);
+  await sendEvent();
+  assert.equal(engine.maxTokens, 600);
+  assert.equal(engine.recallResultLimit, 2);
+  values.set('AGENT_MEMORY_MODEL_URL', 'https://local.example.test/');
+  values.delete('AGENT_MEMORY_MODEL_KEY');
+  values.set('AGENT_MEMORY_MODEL_NAME', 'local-model');
+  await sendEvent();
+  values.delete('AGENT_MEMORY_MODEL_NAME');
+  await sendEvent();
+
+  assert.deepEqual(requests, [
+    ['https://memory.example.test/', 'memory-key', 'memory-model'],
+    ['https://other-memory.example.test/', 'other-memory-key', 'other-memory-model'],
+    ['https://local.example.test/', undefined, 'local-model'],
+  ]);
+  const memoryKeys = ['AGENT_MEMORY_MODEL_URL', 'AGENT_MEMORY_MODEL_KEY', 'AGENT_MEMORY_MODEL_NAME'];
+  assert.deepEqual(query.mock.calls.map(call => call.arguments[1]).filter(keys => keys.includes(memoryKeys[0])),
+    [memoryKeys, memoryKeys, memoryKeys, memoryKeys]);
+  assert.equal(report.mock.callCount(), 1);
+  assert.match(report.mock.calls[0].arguments[1].message, /requires AGENT_MEMORY_MODEL_URL and AGENT_MEMORY_MODEL_NAME/);
+});
+
 test('MemoryEngine evicts the oldest facts by token budget and expires facts only on new events', async (t) =>
 {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-08T13:00:00Z') });
@@ -549,12 +618,8 @@ test('Agent creates memory at startup and estimates its token usage with the mai
   assert.equal(engine.mediumMaxRetentionMs, 2592000000);
   assert.equal(engine.mediumMaxTokens, 500);
   assert.equal(engine.maxRecentEvents, 10);
-  assert.notStrictEqual(engine.llm, agent.openAIClient);
-  assert.equal(engine.llm.request.model, 'qwen3.6-35b-a3b-scw');
-  assert.equal(engine.llm.apiKey, agent.openAIClient.apiKey);
-  assert.equal(engine.llm.url, agent.openAIClient.url);
-  assert.equal(agent.openAIClient.logPrompt, true);
-  assert.equal(engine.llm.logPrompt, false);
+  assert.strictEqual(engine.settings, agent.settings);
+  assert.equal(engine.llm, undefined);
 
   const content = '<memory><short_term>Test fact</short_term></memory>';
   const options = { input: [{ role: 'user', content }] };
@@ -644,7 +709,11 @@ test('delegated tasks cannot read or feed shared memory, unlike conversations an
 
 test('Agent includes current members and shared memory in the request budget without persisting them', async (t) =>
 {
-  const agent = new Agent({ name: 'Smith', openAIModel: 'agent-model', maxContextSize: 20000, memoryMaxTokens: '5%' });
+  const settings = new AgentSetting({ env: {
+    AGENT_OPENAI_MODEL: 'agent-model', AGENT_OPENAI_MAX_CONTEXT_LENGTH: '20000', AGENT_MEMORY_MAX_TOKENS: '5%',
+    AGENT_MEMORY_MODEL_URL: 'https://memory.example.test/', AGENT_MEMORY_MODEL_NAME: 'memory-model',
+  } });
+  const agent = new Agent(await settings.prepare({ name: 'Smith' }));
   const otherAgent = new Agent({ memoryMaxTokens: 300, memoryMaxRetentionMs: 30000 });
   const eventManager = agent.createEventManager();
   agent.eventManager = eventManager;
@@ -658,11 +727,10 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.equal(agent.memoryEngine.maxTokens, 1000);
   assert.equal(otherAgent.memoryEngine.maxTokens, 300);
   assert.equal(otherAgent.memoryEngine.maxRetentionMs, 30000);
-  assert.notStrictEqual(agent.memoryEngine.llm, agent.openAIClient);
-  assert.notStrictEqual(agent.memoryEngine.llm, otherAgent.memoryEngine.llm);
+  assert.notStrictEqual(agent.memoryEngine.settings, otherAgent.memoryEngine.settings);
 
   const extraction = Promise.withResolvers();
-  const generateFact = t.mock.method(agent.memoryEngine.llm, 'generate', async ({ messages }) =>
+  const generateFact = t.mock.method(OpenAIChatCompletion.prototype, 'generate', async ({ messages }) =>
   {
     const { event } = JSON.parse(messages[2].content);
     return event.content === 'Research' ? extraction.promise : { assistant_text: '{"fact":null}' };
@@ -691,6 +759,7 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.deepEqual(eventManager.buildEventsPrompt([saved[3]]), []);
   await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'first', senderId: 'bruno', data: 'Thanks' });
   await eventManager.push({ type: 'input_message', source: 'matrix', streamId: 'other', senderId: 'bruno', data: 'Another stream' });
+  await setImmediate();
   assert.equal(generateFact.mock.callCount(), 1);
   assert.equal(getEvents.mock.callCount(), 1);
   extraction.resolve({ assistant_text: JSON.stringify({ fact: 'Bruno requested research.' }) });
@@ -760,7 +829,8 @@ test('Agent includes current members and shared memory in the request budget wit
     return { input: userPrompt };
   });
 
-  const generateMain = t.mock.method(agent.openAIClient, 'generate', async ({ input }) =>
+  const mainClient = await agent.getModelClient();
+  const generateMain = t.mock.method(mainClient, 'generate', async ({ input }) =>
   {
     assert.deepEqual(input.slice(0, -1), first.userPrompt.slice(0, -1));
     assert.ok(input.at(-1).content.startsWith(`${marker}\n<runtime_state>`));

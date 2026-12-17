@@ -135,9 +135,11 @@ The volatile `<runtime_state>` block exposes the current time in the agent's tim
 
 ## Automatic memory
 
-Agent creates a memory engine at startup by default. Its separate chat completion client inherits the agent's URL, API key and model. Subclasses can override `createMemoryEngine()` to customize it, or return `null` to disable it.
+Agent creates a memory engine at startup by default. Subclasses can override `createMemoryEngine()` to customize it, or return `null` to disable it.
 
-The Agent Smith example reads `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for short-term limits, and `AGENT_MEDIUM_MEMORY_MAX_RETENTION_MS` and `AGENT_MEDIUM_MEMORY_MAX_TOKENS` for medium-term limits. Its factory reads the optional `AGENT_MEMORY_OPENAI_URL`, `AGENT_MEMORY_OPENAI_KEY` and `AGENT_MEMORY_OPENAI_MODEL` overrides. None are required.
+The memory engine reads `AGENT_MEMORY_MODEL_NAME`, `AGENT_MEMORY_MODEL_URL`, and `AGENT_MEMORY_MODEL_KEY` before each LLM call. The name and URL are required; the key is optional for providers that do not require authentication. Changes do not require restarting the agent. The engine never uses the primary model's connection settings. Embeddings use separate settings.
+
+Use `AGENT_MEMORY_MAX_RETENTION_MS` and `AGENT_MEMORY_MAX_TOKENS` for short-term limits, and `AGENT_MEDIUM_MEMORY_MAX_RETENTION_MS` and `AGENT_MEDIUM_MEMORY_MAX_TOKENS` for medium-term limits.
 
 For a clean test run, use `AGENT_MEMORY_RESET_ON_START=1 npm start`. This permanently clears only the starting agent's persisted short-term memory. The conversation history is unchanged, and short-term memory starts collecting new facts immediately. Leave the flag unset for normal restarts.
 
