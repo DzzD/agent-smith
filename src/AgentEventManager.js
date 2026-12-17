@@ -449,6 +449,22 @@ export class AgentEventManager
     return this.buildEventsPrompt(allEvents);
   }
 
+  static #participantName(role, ...candidates)
+  {
+    if (role !== 'user' && role !== 'assistant') return {};
+
+    for (const candidate of candidates)
+    {
+      if (typeof candidate !== 'string') continue;
+      if (/^[A-Za-z0-9_-]{1,64}$/.test(candidate)) return { name: candidate };
+
+      const name = candidate.trim().normalize('NFD').replace(/\p{M}/gu, '');
+      if (/[A-Za-z0-9_-]/.test(name)) return { name: name.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 64) };
+    }
+
+    return {};
+  }
+
   buildEventsPrompt(allEvents)
   {
     const { inputMessageRole = 'user', protocolErrorMessageRole = 'user' } = this.agent;
@@ -466,7 +482,7 @@ export class AgentEventManager
         const toolCalls = Array.isArray(event.data) ? event.data : [];
         const assistantMessage = {
           role: 'assistant',
-          // name: event.senderName || this.agent?.name || 'assistant',
+          ...AgentEventManager.#participantName('assistant', event.senderName, this.agent.name),
           content: null,
           tool_calls: toolCalls.map((toolCall) => ({
             id: toolCall.call_id,
@@ -590,7 +606,7 @@ export class AgentEventManager
 
         messages.push({
           role: inputMessageRole,
-          // name: senderName,
+          ...AgentEventManager.#participantName(inputMessageRole, event.senderName, event.senderId),
           content: contentParts.join('\n'),
         });
 
@@ -620,7 +636,7 @@ export class AgentEventManager
 
         messages.push({
           role: inputMessageRole,
-          // name: senderName,
+          ...AgentEventManager.#participantName(inputMessageRole, event.senderName, event.senderId),
           content: contentParts.join('\n'),
         });
 
@@ -642,6 +658,7 @@ export class AgentEventManager
 
         messages.push({
           role: inputMessageRole,
+          ...AgentEventManager.#participantName(inputMessageRole, event.senderName, event.senderId),
           content: `<message type="reaction" channel="${AgentUtils.escapeXmlAttribute(channel)}" streamId="${AgentUtils.escapeXmlAttribute(streamId)}" messageId="${AgentUtils.escapeXmlAttribute(messageId)}" senderId="${AgentUtils.escapeXmlAttribute(event.senderId || 'unknown')}" senderName="${AgentUtils.escapeXmlAttribute(senderName)}" timestamp="${AgentUtils.escapeXmlAttribute(timestamp)}" parentMessageId="${AgentUtils.escapeXmlAttribute(parentMessageId)}"><![CDATA[${AgentUtils.escapeCdata(reactionKey)}]]></message>`,
         });
 
@@ -658,6 +675,7 @@ export class AgentEventManager
           const attachments = attachmentNames.map(name => `<attachment name="${AgentUtils.escapeXmlAttribute(name)}" />`).join('\n');
           messages.push({
             role: 'assistant',
+            ...AgentEventManager.#participantName('assistant', event.senderName, this.agent.name),
             content: [
               `<previously_sent_message messageId="${messageId}" parentMessageId="${parentMessageId}">`,
               typeof event.data === 'string' ? AgentUtils.escapeXmlText(event.data) : '[Message content unavailable]',
@@ -1018,9 +1036,9 @@ export class AgentEventManager
 
       if (message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0)
       {
+        const { tool_calls: toolCalls, ...assistantMessage } = message;
         // Split tool calls into those with matching results and those without
-        const matched = message.tool_calls.filter((tc) => resolvedToolCallIds.has(tc.id));
-        const unmatched = message.tool_calls.filter((tc) => !resolvedToolCallIds.has(tc.id));
+        const matched = toolCalls.filter((call) => resolvedToolCallIds.has(call.id));
 
         // If this is the final message, keep all tool calls (pending action)
         if (isLast)
@@ -1035,11 +1053,7 @@ export class AgentEventManager
           // No tool calls have results — if there is text content, keep as plain assistant message
           if (message.content != null)
           {
-            validated.push({
-              role: 'assistant',
-              // name: message.name,
-              content: message.content,
-            });
+            validated.push(assistantMessage);
           }
 
           // else: skip entirely
@@ -1047,12 +1061,7 @@ export class AgentEventManager
         }
 
         // Keep only matched tool calls; drop unmatched ones
-        validated.push({
-          role: 'assistant',
-          // name: message.name,
-          content: message.content,
-          tool_calls: matched,
-        });
+        validated.push({ ...assistantMessage, tool_calls: matched });
         continue;
       }
 

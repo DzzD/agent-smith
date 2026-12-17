@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Agent } from '../src/Agent.js';
 import { AgentEventManager } from '../src/AgentEventManager.js';
+import { OpenAIChatCompletion } from '../src/net/client/openai/OpenAIChatCompletion.js';
 
 test('keeps WebChat send error messages in the agent prompt', () =>
 {
@@ -34,6 +35,33 @@ test('keeps WebChat send error messages in the agent prompt', () =>
     message: 'WebChat rejected the message payload.',
     durationMs: 8,
   });
+});
+
+test('preserves participant names in chat completions without naming tool results or system messages', () =>
+{
+  const eventManager = new AgentEventManager({ name: 'Agent Smith', protocolErrorMessageRole: 'system' });
+  const toolCall = { call_id: 'resolved', name: 'send_webchat_message', arguments: '{}' };
+  const input = eventManager.buildEventsPrompt([
+    { type: 'input_message', senderName: 'Alice-42', senderId: 'alice-id', data: 'Hello' },
+    { type: 'input_file', senderId: 'bob-id', data: { tempFileName: 'notes.txt' } },
+    { type: 'input_reaction', data: { reactionKey: '+1' } },
+    { type: 'tool_call', senderId: 'assistant', data: [toolCall, { ...toolCall, call_id: 'unresolved' }] },
+    { type: 'tool_result', senderName: 'Agent Smith', data: { call_id: 'resolved', result: 'Sent' } },
+    { type: 'protocol_error', senderName: 'Agent Smith', data: { reason: 'assistant_no_tool_call' } },
+  ]);
+  const { messages } = new OpenAIChatCompletion().buildRequest({ input });
+  assert.deepEqual(messages.map(({ role }) => role), ['user', 'user', 'user', 'assistant', 'tool', 'system']);
+  assert.equal(messages[0].name, 'Alice-42');
+  assert.equal(messages[1].name, 'bob-id');
+  assert.equal(messages[3].name, 'Agent_Smith');
+  assert.deepEqual(messages[3].tool_calls.map(({ id }) => id), ['resolved']);
+  assert.equal(messages[4].tool_call_id, 'resolved');
+  for (const index of [2, 4, 5]) assert.equal(Object.hasOwn(messages[index], 'name'), false);
+
+  const systemEvents = new AgentEventManager({ inputMessageRole: 'system' });
+  const [systemInput] = systemEvents.buildEventsPrompt([{ type: 'input_message', senderName: 'Alice-42', data: 'Hello' }]);
+  assert.equal(systemInput.role, 'system');
+  assert.equal(Object.hasOwn(systemInput, 'name'), false);
 });
 
 const noToolCallRecovery = [
