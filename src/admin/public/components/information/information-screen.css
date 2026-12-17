@@ -104,6 +104,104 @@
     overflow-wrap: anywhere;
 }
 
+[data-appcore-class~="components.information.information-screen"] :is(.agent-prompt, .agent-skills)
+{
+    margin-top: 16px;
+    min-width: 0;
+}
+
+[data-appcore-class~="components.information.information-screen"] :is(.agent-prompt, .agent-skills) > .panel
+{
+    padding: 16px;
+}
+
+[data-appcore-class~="components.information.information-screen"] :is([data-profile-prompt], [data-profile-status])
+{
+    margin: 0;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-profile-prompt]
+{
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 8;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-profile-prompt] > span
+{
+    --prompt-wrap-indent: calc(var(--prompt-indent) + 2ch);
+    display: block;
+    padding-inline-start: var(--prompt-wrap-indent);
+    text-indent: calc(-1 * var(--prompt-wrap-indent));
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-profile-prompt] > span:last-child
+{
+    margin-inline-start: calc(-1 * var(--prompt-indent));
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-skill-list
+{
+    margin: 0;
+    list-style: none;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-skill-list:not([hidden])
+{
+    display: grid;
+    gap: 16px;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-skill
+{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    align-items: start;
+    gap: 4px 12px;
+    overflow-wrap: anywhere;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-skill-heading
+{
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+[data-appcore-class~="components.information.information-screen"] .agent-skill-heading img
+{
+    flex: none;
+    align-self: start;
+    margin-top: 2px;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-skill-mode]
+{
+    text-align: end;
+    font-size: .8rem;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-skill-mode="always-active"]
+{
+    color: #217642;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-skill-mode="on-demand"]
+{
+    color: #a6530c;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-skill-description]
+{
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+[data-appcore-class~="components.information.information-screen"] [data-skill-status]
+{
+    margin: 0;
+}
+
 @media (max-width: 700px)
 {
     [data-appcore-class~="components.information.information-screen"] .agent-details:not([hidden])

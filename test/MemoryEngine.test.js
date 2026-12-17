@@ -27,6 +27,7 @@ test('consolidates only injected memories asynchronously and reserves overlappin
     memoryUids: ['first', 'second'], reference: { memoryUid: 'combined', description: 'Combined', version: '4' },
   }]);
   const inputs = [];
+  const corrections = [];
   const engine = new MemoryEngine({
     agentUuid: 'consolidation-agent', estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 160,
     embeddingClient: { model: 'memory-model', createEmbeddings: async ({ input }) =>
@@ -38,8 +39,13 @@ test('consolidates only injected memories asynchronously and reserves overlappin
     {
       const payload = JSON.parse(messages[1].content);
       if (!Array.isArray(payload)) return { assistant_text: '{"keywords":["notes"]}' };
-      analysis.resolve(payload);
-      await release.promise;
+      if (messages.length === 2)
+      {
+        analysis.resolve(payload);
+        await release.promise;
+        return { assistant_text: '{"merges":[{"memoryUids":["first"],"title":"Title","description":"Combined","content":"Full First"}]}' };
+      }
+      corrections.push(messages[2].content);
       return { assistant_text: JSON.stringify({ merges: [{ memoryUids: ['first', 'second'], title: 'Title', description: 'Combined',
         content: 'Full First and Full Second' }] }) };
     } },
@@ -63,11 +69,53 @@ test('consolidates only injected memories asynchronously and reserves overlappin
   release.resolve();
   await setImmediate();
   assert.equal(search.mock.callCount(), 1);
+  assert.equal(corrections.length, 1);
+  assert.match(corrections[0], /include at least two memoryUids/);
   assert.deepEqual(inputs, [['notes'], ['Combined']]);
   assert.equal(replace.mock.callCount(), 1);
   assert.match(engine.getRecallBlock('webchat', 'alpha'), /Combined/);
   assert.match(engine.getRecallBlock('webchat', 'beta'), /Combined/);
   assert.match(block, /First/);
+});
+
+test('leaves all originals untouched when the corrected consolidation plan is still invalid', async (t) =>
+{
+  const memories = ['first', 'second', 'third', 'fourth'].map(memoryUid =>
+    ({ memoryUid, version: '1', description: memoryUid, content: `Full ${memoryUid}` }));
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => []);
+  t.mock.method(AgentMemory, 'searchMemories', async function* () { yield* memories; });
+  t.mock.method(AgentMemory, 'loadConsolidationBatch', async () => memories);
+  const replace = t.mock.method(AgentMemory, 'consolidate');
+  const report = t.mock.method(console, 'error', () => {});
+  const createEmbeddings = t.mock.fn(async () => ({ embeddings: [[1, 0]] }));
+  const valid = { memoryUids: ['first', 'second'], title: 'Title', description: 'Combined', content: 'Full First and Full Second' };
+  let attempts = 0;
+  const engine = new MemoryEngine({
+    agentUuid: 'invalid-consolidation-agent', embeddingClient: { model: 'memory-model', createEmbeddings },
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 1000,
+    llm: { async generate({ messages })
+    {
+      if (!Array.isArray(JSON.parse(messages[1].content))) return { assistant_text: '{"keywords":["notes"]}' };
+      attempts++;
+      const invalid = attempts === 1 ? { ...valid, memoryUids: ['second', 'third'] }
+        : { ...valid, memoryUids: ['third', 'fourth'], content: ' ' };
+      return { assistant_text: JSON.stringify({ merges: [valid, invalid] }) };
+    } },
+  });
+  t.after(async () => { await engine.stop(); });
+  await engine.start();
+  engine.scheduleRecall({ type: 'input_message', channel: 'webchat', stream: 'alpha', content: 'notes' }, []);
+  await setImmediate();
+  const block = engine.getRecallBlock('webchat', 'alpha');
+  await setImmediate();
+
+  assert.equal(attempts, 2);
+  assert.equal(createEmbeddings.mock.callCount(), 1);
+  assert.equal(replace.mock.callCount(), 0);
+  for (const { memoryUid } of memories) assert.ok(block.includes(`uuid="${memoryUid}"`));
+  assert.equal(engine.getRecallBlock('webchat', 'alpha'), block);
+  assert.equal(report.mock.callCount(), 1);
+  assert.match(report.mock.calls[0].arguments[1].message, /merge group 2: provide a non-empty content string/);
 });
 
 test('keeps memories on the same topic separate when the LLM finds no duplicate', async (t) =>

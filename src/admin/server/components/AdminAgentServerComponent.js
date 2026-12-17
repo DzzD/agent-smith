@@ -113,8 +113,11 @@ export class AdminAgentServerComponent extends AdminApiServerComponent
   {
     const uuid = request.params.uuid;
     const agent = await this.#information(await this.#client(uuid), uuid);
-    const { uid, name, publicUrl, hasAvatar, canEditAvatar } = agent;
+    const { uid, name, publicUrl, profilePrompt, skills, hasAvatar, canEditAvatar } = agent;
     return response.json({ uuid, uid, name, publicUrl: typeof publicUrl === 'string' ? publicUrl : null,
+      profilePrompt: typeof profilePrompt === 'string' ? profilePrompt : null,
+      skills: Array.isArray(skills) ? skills.filter(skill => typeof skill?.name === 'string' && typeof skill.loadOnDemand === 'boolean')
+        .map(({ name, description, loadOnDemand }) => ({ name, description: typeof description === 'string' ? description : null, loadOnDemand })) : null,
       hasAvatar: hasAvatar === true, canEditAvatar: user.is_admin && canEditAvatar === true });
   }
 

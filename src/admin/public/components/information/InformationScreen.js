@@ -41,6 +41,14 @@ export class InformationScreen extends AgentScreen
     {
       this.setAgent(agent);
       this.find('[data-details]').hidden = Boolean(information.error);
+      const profilePrompt = information.profilePrompt ?? '';
+      const profileText = this.find('[data-profile-prompt]');
+      this.#renderProfilePrompt(profileText, profilePrompt);
+      profileText.hidden = !profilePrompt;
+      const profileStatus = this.find('[data-profile-status]');
+      profileStatus.textContent = information.error ? 'Profile prompt unavailable.' : 'This agent did not return a profile prompt.';
+      profileStatus.hidden = Boolean(profilePrompt);
+      this.#renderSkills(information.skills);
       const change = this.find('[data-change-avatar]');
       change.setAttribute('aria-disabled', String(!information.canEditAvatar));
       change.tabIndex = information.canEditAvatar ? 0 : -1;
@@ -62,6 +70,43 @@ export class InformationScreen extends AgentScreen
       }
       this.sharedData.setScreen('information', agent);
     });
+  }
+
+  #renderProfilePrompt(element, prompt)
+  {
+    element.replaceChildren(...(prompt.match(/[^\n]*\n|[^\n]+$/g) ?? []).map(line =>
+    {
+      const row = element.ownerDocument.createElement('span');
+      let indent = 0;
+      for (const character of line.match(/^[ \t]*/)[0]) indent += character === '\t' ? 8 - indent % 8 : 1;
+      row.style.setProperty('--prompt-indent', `${indent}ch`);
+      row.textContent = line;
+      return row;
+    }));
+  }
+
+  #renderSkills(skills)
+  {
+    const status = this.find('[data-skill-status]');
+    const list = this.find('[data-skill-list]');
+    const available = Array.isArray(skills);
+    const ordered = available ? [...skills.filter(skill => !skill.loadOnDemand), ...skills.filter(skill => skill.loadOnDemand)] : [];
+    const template = this.find('[data-skill-template]');
+    list.replaceChildren(...ordered.map(({ name, description, loadOnDemand }) =>
+    {
+      const item = template.content.firstElementChild.cloneNode(true);
+      item.querySelector('[data-skill-name]').textContent = `${name}:`;
+      const mode = item.querySelector('[data-skill-mode]');
+      mode.dataset.skillMode = loadOnDemand ? 'on-demand' : 'always-active';
+      mode.textContent = loadOnDemand ? 'On demand' : 'Always active';
+      const summary = item.querySelector('[data-skill-description]');
+      summary.textContent = description ?? '';
+      summary.hidden = !description;
+      return item;
+    }));
+    list.hidden = !ordered.length;
+    status.hidden = Boolean(ordered.length);
+    status.textContent = available ? 'No skills registered.' : 'Skill list unavailable.';
   }
 
   updateAvatar(agent, exists, version)

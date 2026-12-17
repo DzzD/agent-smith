@@ -426,12 +426,13 @@ ${triggerState}</runtime_protocol>
     }
     if (lastCall)
     {
-      const { model, promptTokens, cachedPromptTokens, cachePercent, cost, estimatedPromptTokens, durationMs, sections } = lastCall;
+      const { model, promptTokens, cachedPromptTokens, cachePercent, cost, estimatedPromptTokens, reasoningTokens, durationMs, sections } = lastCall;
       const inputTokens = promptTokens ?? estimatedPromptTokens;
       const source = promptTokens == null ? 'estimated' : 'api_usage';
       lines.push(`  <last_successful_call duration_ms="${durationMs}">`);
       if (model != null) lines.push(`    <reported_model>${AgentUtils.escapeXmlText(model)}</reported_model>`);
       lines.push(`    <input_context tokens="${inputTokens}" percent_of_limit="${percent(inputTokens)}" source="${source}" />`);
+      if (reasoningTokens != null) lines.push(`    <reasoning tokens="${reasoningTokens}" source="api_usage" />`);
       if (cost != null) lines.push(`    <cost>${cost}</cost>`);
       if (cachedPromptTokens != null)
       {
@@ -932,6 +933,7 @@ ${triggerState}</runtime_protocol>
           promptTokens: Number.isSafeInteger(promptTokens) && promptTokens >= 0 ? promptTokens : null,
           cachedPromptTokens,
           cachePercent,
+          reasoningTokens,
           cost: modelCost,
           estimatedPromptTokens: contextSize,
           durationMs,

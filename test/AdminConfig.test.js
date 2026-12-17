@@ -406,7 +406,14 @@ test('shared connections keep configuration local and delegate avatar storage to
     request.url = request.url.slice(agentPrefix.length);
     next();
   });
-  remote.registerService(new AgentAdminServerComponent({ name: identity.name, agentUid: identity.uid }));
+  const profilePrompt = '<agent_profile>\n  Keep replies concise.\n</agent_profile>';
+  const skillSummaries = [
+    { name: 'SearchSkill', description: 'Searches the web.', loadOnDemand: true },
+    { name: 'WebChatSkill', description: 'Sends messages through WebChat.', loadOnDemand: false },
+  ];
+  const skills = new Map(skillSummaries.map(skill => [skill.name, { ...skill, instructions: 'Not part of the skill summary.' }]));
+  const remoteAgent = { name: identity.name, agentUid: identity.uid, profilePrompt, skills };
+  remote.registerService(new AgentAdminServerComponent(remoteAgent));
   await remote.start();
   t.after(() => remote.stop());
 
@@ -456,6 +463,14 @@ test('shared connections keep configuration local and delegate avatar storage to
   const information = await (await read(`${agentPath}/information`)).json();
   assert.equal(information.hasAvatar, true);
   assert.equal(information.canEditAvatar, true);
+  assert.equal(information.profilePrompt, profilePrompt);
+  assert.deepEqual(information.skills, skillSummaries);
+  assert.equal((await fetch(base + `${agentPath}/information`)).status, 401);
+  remoteAgent.profilePrompt = undefined;
+  skills.clear();
+  const updatedInformation = await (await read(`${agentPath}/information`)).json();
+  assert.equal(updatedInformation.profilePrompt, null);
+  assert.deepEqual(updatedInformation.skills, []);
   canWrite = false;
   assert.equal((await send(`${agentPath}/avatar`, 'PUT', { type: 'image/webp', content })).status, 403);
   assert.equal((await send(`${agentPath}/avatar`, 'DELETE')).status, 403);
@@ -509,7 +524,7 @@ test('a shared database connection provisions its API account once and checks th
     accounts: { authenticate: async (_, login, hash) => login === 'smith-admin-console' && hash === tokenHash && !revoked
       ? { permissions: ['agent-admin:read', 'agent-admin:write'] } : null },
   });
-  remote.registerService(new AgentAdminServerComponent({ name: identity.name, agentUid: identity.uid }));
+  remote.registerService(new AgentAdminServerComponent({ name: identity.name, agentUid: identity.uid, skills: new Map() }));
   await remote.start();
   t.after(() => remote.stop());
 

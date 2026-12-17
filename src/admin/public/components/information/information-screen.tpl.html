@@ -27,5 +27,27 @@
         <dt>Status</dt><dd data-connection-state></dd>
       </dl>
     </div>
+    <section class="agent-prompt" aria-labelledby="agent-profile-heading">
+      <h2 class="setting-group-title" id="agent-profile-heading">Prompt</h2>
+      <div class="panel">
+        <p data-profile-status role="status" hidden></p>
+        <pre data-profile-prompt hidden></pre>
+      </div>
+    </section>
+    <section class="agent-skills" aria-labelledby="agent-skills-heading">
+      <h2 class="setting-group-title" id="agent-skills-heading">Skills</h2>
+      <p class="panel" data-skill-status role="status" hidden></p>
+      <ul class="panel agent-skill-list" role="list" data-skill-list hidden></ul>
+      <template data-skill-template>
+        <li class="agent-skill">
+          <div class="agent-skill-heading">
+            <img src="core/assets/icons/feather/layers.svg" alt="" width="16" height="16">
+            <strong data-skill-name></strong>
+          </div>
+          <span data-skill-mode></span>
+          <p data-skill-description hidden></p>
+        </li>
+      </template>
+    </section>
   </div>
 </section>

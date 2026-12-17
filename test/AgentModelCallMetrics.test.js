@@ -103,9 +103,13 @@ test('exposes runtime state from the previous successful model call in the same 
     ...(generate.mock.callCount() === 0 ? {
       model: 'served<&>',
       cost: '0.0123',
-      usage: { prompt_tokens: 2_000, prompt_tokens_details: { cached_tokens: 1_500 }, completion_tokens: 80 },
+      usage: { prompt_tokens: 2_000, prompt_tokens_details: { cached_tokens: 1_500 }, completion_tokens: 80,
+        completion_tokens_details: { reasoning_tokens: 32 } },
       metrics: { durationMs: 500, timeToFirstTokenMs: 100, outputTokensPerSecond: 200 },
-    } : generate.mock.callCount() === 2 ? { cost: 0, usage: { prompt_tokens: 200, prompt_tokens_details: { cached_tokens: 0 } } } : {}),
+    } : generate.mock.callCount() === 2 ? {
+      cost: 0,
+      usage: { prompt_tokens: 200, prompt_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
+    } : {}),
     request: agent.openAIClient.buildRequest(options),
     choices: [{ message: { tool_calls: [{ id: 'done', function: { name: 'yield_until_next_event', arguments: '{}' } }] } }],
   }));
@@ -151,6 +155,7 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(state, /<reported_model>served&lt;&amp;&gt;<\/reported_model>/);
   assert.match(state, /<last_successful_call duration_ms="\d+">/);
   assert.match(state, /<input_context tokens="2000" percent_of_limit="10\.0" source="api_usage"/);
+  assert.ok(state.includes('<reasoning tokens="32" source="api_usage" />'));
   assert.ok(state.includes('<cost>0.0123</cost>'));
   assert.ok(state.includes('<prompt_cache cached_tokens="1500" hit_percent="75.0" />'));
   for (const name of ['system', 'skills', 'tools', 'messages'])
@@ -187,7 +192,7 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.ok(!secondRequest.input.some(({ content }) => content.startsWith(`${Agent.VOLATILE_USER_MESSAGE_MARKER}\n<memory>`)));
   const latestState = agent.buildRuntimeStatePrompt(agentInput, 'room');
   assert.match(latestState, /<input_context tokens="\d+" percent_of_limit="[\d.]+" source="estimated"/);
-  assert.doesNotMatch(latestState, /<cost>|<prompt_cache/);
+  assert.doesNotMatch(latestState, /<cost>|<prompt_cache|<reasoning\b/);
   for (const name of ['memory', ...Object.keys(expectedLevels)])
   {
     assert.ok(latestState.includes(`<${name} tokens="0" percent_of_limit="0.0"`));
@@ -203,6 +208,7 @@ test('exposes runtime state from the previous successful model call in the same 
   assert.match(stateWithNewRecall, /<current_long_term_index tokens="[1-9]\d*" percent_of_limit="[\d.]+" source="estimated"/);
   assert.match(stateWithNewRecall, /<long_term_index tokens="0" percent_of_limit="0\.0"/);
   const zeroState = agent.buildRuntimeStatePrompt(agentInput, 'room');
+  assert.ok(zeroState.includes('<reasoning tokens="0" source="api_usage" />'));
   assert.ok(zeroState.includes('<cost>0</cost>'));
   assert.ok(zeroState.includes('<prompt_cache cached_tokens="0" hit_percent="0.0" />'));
   assert.match(zeroState, /<long_term_index tokens="[1-9]\d*"/);

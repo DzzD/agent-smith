@@ -54,14 +54,6 @@
     color: var(--color-surface);
 }
 
-[data-appcore-class~="components.config-grid.config-grid-component"] .setting-group-title
-{
-    color: var(--color-text);
-    margin: 0 0 8px;
-    font-size: 1rem;
-    font-weight: 700;
-}
-
 [data-appcore-class~="components.config-grid.config-grid-component"] .setting-name-heading
 {
     width: 44%;

@@ -36,7 +36,9 @@ export class AgentAdminServerComponent extends ServerComponent
         ? (await this.agent.settings.agent.agentName) || this.agent.defaultName
         : this.agent.name;
       const publicUrl = await this.agent.settings?.agent?.api?.publicUrl;
-      return response.json({ ...identity, name, publicUrl: publicUrl || null, hasAvatar: Boolean(avatar), canEditAvatar });
+      const profilePrompt = this.agent.profilePrompt?.trim() || null;
+      const skills = Array.from(this.agent.skills.values(), ({ name, description, loadOnDemand }) => ({ name, description, loadOnDemand }));
+      return response.json({ ...identity, name, publicUrl: publicUrl || null, profilePrompt, skills, hasAvatar: Boolean(avatar), canEditAvatar });
     }
     if (request.method === 'GET' && request.path === '/config')
     {
