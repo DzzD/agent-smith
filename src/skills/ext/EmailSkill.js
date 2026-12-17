@@ -110,10 +110,12 @@ export class EmailSkill extends AgentSkill
     const delivery = await this.emailClient.send(config, { to, cc, subject, text, html, parent, attachments: files });
     const { messageId, accepted, rejected } = delivery;
     const origin = AgentUtils.getMessageOrigin(context, this.emailInput.source, streamId);
-    await this.emailInput.pushEvent({ type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent.name,
+    const event = { type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent.name,
       messageId, parentMessageId: parent?.messageId ?? null, dataType: 'text', data: `Subject: ${subject}\n\n${text}`,
       metadata: { email: { mailboxId: config.mailboxId, messageId }, attachmentNames: files.map(({ filename }) => filename),
-        ...(origin && { origin }) } });
+        ...(origin && { origin }) } };
+    if (origin) await this.emailInput.recordCrossStreamOutput(event);
+    else await this.emailInput.pushEvent(event);
 
     return { messageId, streamId, accepted, rejected };
   }

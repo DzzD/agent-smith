@@ -137,9 +137,8 @@ export class BrowserExtensionInput extends AgentInput
 
   async sendMessage(streamId, message, url, format, filenames, context)
   {
-    const { persistedEvent } = await this.#client.sendMessage(streamId, () =>
+    await this.#client.sendMessage(streamId, () =>
       this.#publishReply(streamId, message, url, format, filenames, context, null));
-    if (persistedEvent.metadata?.receivedCrossStream) await this.activateCrossStreamOutput(persistedEvent);
   }
 
   async #publishReply(streamId, message, url, format, filenames, context, parentMessageId)
@@ -151,7 +150,7 @@ export class BrowserExtensionInput extends AgentInput
     const { sequence, attachments, persistedEvent } = await this.#publishWithAttachments({
       type: 'output_message', streamId, senderId: 'assistant', senderName: this.agent?.name || 'assistant',
       ...(parentMessageId ? { parentMessageId } : {}),
-      ...(origin ? { metadata: { origin, receivedCrossStream: true } } : {}), dataType: format, data: text, url, prompt: '',
+      ...(origin ? { metadata: { origin } } : {}), dataType: format, data: text, url, prompt: '',
     }, files);
     const reply = { sequence, message: text, url, format, ...(attachments.length ? { attachments } : {}) };
     return { reply, persistedEvent };
@@ -182,9 +181,11 @@ export class BrowserExtensionInput extends AgentInput
 
   async #publishWithAttachments(event, files)
   {
+    const persist = (value) => value.type === 'output_message' && value.metadata?.origin
+      ? this.recordCrossStreamOutput(value) : this.pushEvent(value);
     if (!files.length)
     {
-      const persistedEvent = await this.pushEvent(event);
+      const persistedEvent = await persist(event);
       return { sequence: persistedEvent.sequence, attachments: [], persistedEvent };
     }
     const manager = this.agent.skills.get('TempFileManagerSkill');
@@ -206,7 +207,7 @@ export class BrowserExtensionInput extends AgentInput
         }, context);
         attachments.push({ id: stored.uuid, name, mimeType, size: file.data.length, tempFileName, storedInTempFile: true });
       }
-      const persistedEvent = await this.pushEvent({ ...event, attachments });
+      const persistedEvent = await persist({ ...event, attachments });
       return { sequence: persistedEvent.sequence, attachments, persistedEvent };
     }
     catch (error)

@@ -230,9 +230,7 @@ export class WebChatInput extends AgentInput
       ? message.parentMessageId.trim()
       : null;
 
-    const pendingTriggerEvents = [];
-    const event = await this.pushEvent({
-      type: 'input_message',
+    const event = {
       streamId: message.streamId,
       senderId: message.userId,
       senderName: ownMessage ? this.agent.name : message.userName,
@@ -242,9 +240,15 @@ export class WebChatInput extends AgentInput
       timestamp: message.timestamp,
       dataType: 'text',
       data: message.message,
-      ...(origin ? { metadata: { origin } } : {}),
-    }, { pendingTriggerEvents });
-    if (origin && !event) return;
+    };
+    if (ownMessage)
+    {
+      await this.recordCrossStreamOutput({ ...event, metadata: { origin }, attachments });
+      return;
+    }
+
+    const pendingTriggerEvents = [];
+    await this.pushEvent({ ...event, type: 'input_message' }, { pendingTriggerEvents });
 
     for (const attachment of attachments)
     {

@@ -73,17 +73,17 @@ test('Matrix routes its own messages when they return from the room', async () =
     await input.onMessage({ sender, roomId: id, content: payload, eventId: `$echo-${index}` });
   }
   assert.deepEqual(received.map(({ type, metadata, streamId, senderId, data }) => [type, metadata, streamId, senderId, data]), [
-    ['input_message', { origin: { source: 'webchat', streamId: roomId } }, roomId, 'assistant', 'Bonjour'],
-    ['input_message', { origin: { source: 'matrix', streamId: '!origin:example.test' } }, roomId, 'assistant', 'Bonjour'],
+    ['output_message', { origin: { source: 'webchat', streamId: roomId } }, roomId, 'assistant', 'Bonjour'],
+    ['output_message', { origin: { source: 'matrix', streamId: '!origin:example.test' } }, roomId, 'assistant', 'Bonjour'],
   ]);
-  assert.equal(wakes.length, 2);
+  assert.equal(wakes.length, 0);
   assert.equal(remembered.length, 1);
   assert.equal(remembered[0].type, 'output_message');
   assert.equal(remembered[0].data, 'Bonjour');
   assert.deepEqual(remembered[0].metadata, { origin: { source: 'matrix', streamId: roomId }, memoryOnly: true });
-  input.pushEvent = async () => null;
-  await input.onMessage({ sender, roomId, content: sent[0].payload, eventId: '$not-persisted' });
-  assert.equal(wakes.length, 2);
+  await input.onMessage({ sender: '@other:example.test', roomId, content: sent[0].payload, eventId: '$external' });
+  assert.equal(received.at(-1).type, 'input_message');
+  assert.deepEqual(wakes, [{ agentInput: input, streamId: roomId }]);
 });
 
 test('Matrix reads updated credentials and reconnects only when the connection changes', async t =>

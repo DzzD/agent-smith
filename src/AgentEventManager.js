@@ -558,7 +558,7 @@ export class AgentEventManager
         continue;
       }
 
-      if (type === 'input_message' || (type === 'output_message' && event.metadata?.receivedCrossStream === true))
+      if (type === 'input_message')
       {
         const senderName = event.senderName || event.senderId || 'Unknown';
         const channel = event.channel || event.source || 'unknown';
@@ -671,15 +671,24 @@ export class AgentEventManager
         {
           const messageId = AgentUtils.escapeXmlAttribute(event.messageId ?? '');
           const parentMessageId = AgentUtils.escapeXmlAttribute(event.parentMessageId ?? '');
-          const attachmentNames = event.metadata.attachmentNames ?? [];
-          const attachments = attachmentNames.map(name => `<attachment name="${AgentUtils.escapeXmlAttribute(name)}" />`).join('\n');
+          const origin = event.metadata.origin;
+          const originChannel = AgentUtils.escapeXmlAttribute(origin.source);
+          const originStreamId = AgentUtils.escapeXmlAttribute(origin.streamId);
+          const attachments = (event.metadata.attachmentNames ?? []).map(name => `<attachment name="${AgentUtils.escapeXmlAttribute(name)}" />`);
+          for (const { name, fileName, tempFileName } of event.attachments ?? [])
+          {
+            const label = AgentUtils.escapeXmlAttribute(name ?? fileName ?? tempFileName);
+            const reference = tempFileName ? ` tempFileName="${AgentUtils.escapeXmlAttribute(tempFileName)}"` : '';
+            attachments.push(`<attachment name="${label}"${reference} />`);
+          }
           messages.push({
             role: 'assistant',
             ...AgentEventManager.#participantName('assistant', event.senderName, this.agent.name),
             content: [
-              `<previously_sent_message messageId="${messageId}" parentMessageId="${parentMessageId}">`,
+              `<previously_sent_message messageId="${messageId}" parentMessageId="${parentMessageId}"`
+              + ` originChannel="${originChannel}" originStreamId="${originStreamId}">`,
               typeof event.data === 'string' ? AgentUtils.escapeXmlText(event.data) : '[Message content unavailable]',
-              attachments,
+              ...attachments,
               '</previously_sent_message>',
             ].filter(Boolean).join('\n'),
           });

@@ -127,6 +127,11 @@ export class AgentInput
     }
   }
 
+  recordCrossStreamOutput(event)
+  {
+    return this.pushEvent({ ...event, type: 'output_message' });
+  }
+
   async receiveCrossStreamMessage({ origin, streamId, messageId, parentMessageId, message, attachments = [] })
   {
     if (!origin || (origin.source === this.source && origin.streamId === streamId)) return;
@@ -143,12 +148,11 @@ export class AgentInput
       files.push({ tempFileName, name: fileName, mimeType, size: data.length });
     }
 
-    const event = await this.pushEvent({
-      type: 'input_message', streamId, messageId: messageId ?? null, parentMessageId: parentMessageId || null,
+    return this.recordCrossStreamOutput({
+      streamId, messageId: messageId ?? null, parentMessageId: parentMessageId || null,
       senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: message,
       metadata: { origin }, ...(files.length ? { attachments: files } : {}),
     });
-    if (event) this.agent.onInput({ agentInput: this, streamId });
   }
 
   async rememberOwnMessage(streamId, content, timestamp, origin)
@@ -158,12 +162,6 @@ export class AgentInput
       senderId: 'assistant', senderName: this.agent.name, dataType: 'text', data: content,
       metadata: { origin, memoryOnly: true },
     });
-  }
-
-  async activateCrossStreamOutput(event)
-  {
-    await this._observeTriggerEvent({ ...event, type: 'input_message' });
-    this.agent.onInput({ agentInput: this, streamId: event.streamId });
   }
 
   async answer(streamId, message)

@@ -158,10 +158,10 @@ test('persists and signals a message from Matrix without an active browser exten
     assert.equal(events[0].type, 'output_message');
     assert.equal(events[0].data, 'Hello from Matrix');
     assert.equal(events[0].parentMessageId, undefined);
-    assert.deepEqual(events[0].metadata, { origin: { source: 'matrix', streamId: 'matrix-room' }, receivedCrossStream: true });
-    assert.deepEqual(wakes, [{ agentInput: input, streamId, persistedCount: 1 }]);
-    assert.deepEqual(order, ['persist', 'notify', 'wake']);
-    assert.equal(new Agent().createEventManager().buildEventsPrompt(events)[0].role, 'user');
+    assert.deepEqual(events[0].metadata, { origin: { source: 'matrix', streamId: 'matrix-room' } });
+    assert.deepEqual(wakes, []);
+    assert.deepEqual(order, ['persist', 'notify']);
+    assert.equal(new Agent().createEventManager().buildEventsPrompt(events)[0].role, 'assistant');
   }
   finally
   {

@@ -289,8 +289,7 @@ export class MatrixInput extends AgentInput
       };
     }
 
-    const event = await this.pushEvent({
-      type: `input_${eventType}`,
+    const event = {
       streamId,
       senderId,
       senderName,
@@ -300,9 +299,16 @@ export class MatrixInput extends AgentInput
       timestamp,
       dataType,
       data,
-      ...(origin ? { metadata: { origin } } : {}),
-    });
-    if (origin && !event) return;
+    };
+    if (ownMessage)
+    {
+      const attachments = eventType === 'message' ? [] : [data];
+      const text = this.matrixClient.extractMessageBody(content) ?? body;
+      await this.recordCrossStreamOutput({ ...event, dataType: 'text', data: text, metadata: { origin }, attachments });
+      return;
+    }
+
+    await this.pushEvent({ ...event, type: `input_${eventType}` });
 
     this.agent.onInput({
       agentInput: this,

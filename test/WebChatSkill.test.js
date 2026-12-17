@@ -37,7 +37,7 @@ test('WebChat sends attachments and HTML references from the calling stream to t
     return { mimeType: 'image/jpeg', data };
   });
   const agent = new Agent();
-  const input = new WebChatInput({ webChatClient: { userId: 'smith' } });
+  const input = new WebChatInput({ webChatClient: { userId: 'smith', markMessageRead: async () => {} } });
   agent.registerInput(input);
   skill.agent = agent;
   const push = contextTest.mock.fn(async event => ({ ...event, streamUuid: 'destination' }));
@@ -63,11 +63,11 @@ test('WebChat sends attachments and HTML references from the calling stream to t
     await input.onMessage({ streamId: recipient, userId: 'smith', messageId: `echo-${index}`, message, parentMessageId, files, metadata });
   }
   const events = push.mock.calls.map(({ arguments: [event] }) => event);
-  assert.equal(events.filter(event => event.type === 'input_message').length, 4);
-  assert.equal(observe.mock.calls.length, events.length);
-  assert.deepEqual(wake.mock.calls.map(call => call.arguments[0]), Array(4).fill({ agentInput: input, streamId }));
+  assert.deepEqual(events.map(event => event.type), Array(4).fill('output_message'));
+  assert.equal(observe.mock.calls.length, 0);
+  assert.equal(wake.mock.calls.length, 0);
   const [received] = push.mock.calls[0].arguments;
-  assert.equal(received.type, 'input_message');
+  assert.equal(received.type, 'output_message');
   assert.equal(received.data, 'Report');
   assert.equal(received.streamId, streamId);
   assert.equal(received.senderId, 'smith');
@@ -75,18 +75,19 @@ test('WebChat sends attachments and HTML references from the calling stream to t
   const eventManager = agent.createEventManager();
   const [promptMessage, legacyPromptMessage, regularPromptMessage] = eventManager.buildEventsPrompt([
     received,
-    { ...received, senderId: 'assistant', metadata: { origin: { source: 'calendar', streamId: 'scheduled&report' } } },
-    { ...received, metadata: undefined },
+    { ...received, type: 'input_message', senderId: 'assistant', metadata: { origin: { source: 'calendar', streamId: 'scheduled&report' } } },
+    { ...received, type: 'input_message', metadata: undefined },
   ]);
-  assert.equal(promptMessage.role, 'user');
-  assert.match(promptMessage.content, /senderId="smith"/);
+  assert.equal(promptMessage.role, 'assistant');
+  assert.match(promptMessage.content, /<previously_sent_message/);
+  assert.match(promptMessage.content, /<attachment name="report\.jpg" tempFileName="[^"]+"/);
   assert.match(promptMessage.content, /originChannel="webchat" originStreamId="agent-smith"/);
   assert.equal(legacyPromptMessage.role, 'user');
   assert.match(legacyPromptMessage.content, /originChannel="calendar" originStreamId="scheduled&amp;report"/);
   assert.doesNotMatch(regularPromptMessage.content, /originChannel=|originStreamId=/);
-  const localFile = events.find(event => event.type === 'input_image');
+  const [localFile] = received.attachments;
   const [storedFile, storageContext] = appendBuffer.mock.calls[0].arguments;
-  assert.equal(localFile.data.tempFileName, storedFile.tempFileName);
+  assert.equal(localFile.tempFileName, storedFile.tempFileName);
   assert.deepEqual(storedFile.data, image);
   assert.deepEqual(storageContext, { agentInput: input, streamId });
   for (const { arguments: [recipient, , , , attachments, metadata] } of sendMessage.mock.calls)
@@ -119,8 +120,13 @@ test('WebChat sends attachments and HTML references from the calling stream to t
   });
   await assert.rejects(skill.send_webchat_message({ streamId, format: 'text', message: 'Rejected' }, context), /WebChat rejected/);
   assert.equal(push.mock.calls.length, events.length + 1);
-  assert.equal(wake.mock.calls.length, 4);
+  assert.equal(wake.mock.calls.length, 0);
   push.mock.mockImplementation(async () => null);
   await input.onMessage({ ...echo, streamId, messageId: 'not-persisted' });
-  assert.equal(wake.mock.calls.length, 4);
+  assert.equal(wake.mock.calls.length, 0);
+
+  push.mock.mockImplementation(async event => ({ ...event, streamUuid: 'destination' }));
+  await input.onMessage({ ...echo, streamId, userId: 'other-agent', messageId: 'external' });
+  assert.equal(push.mock.calls.at(-1).arguments[0].type, 'input_message');
+  assert.deepEqual(wake.mock.calls.map(call => call.arguments[0]), [{ agentInput: input, streamId }]);
 });
