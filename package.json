@@ -5,7 +5,10 @@
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./db/AgentAccount": "./src/app/db/models/AgentAccount.js",
     "./db/DbManager": "./src/app/db/DbManager.js",
+    "./server/AgentHttpServer": "./src/app/server/AgentHttpServer.js",
+    "./server/DockerServerComponent": "./src/app/server/components/DockerServerComponent.js",
     "./core/*": "./src/*.js",
     "./inputs/*": "./src/inputs/*.js",
     "./net/*": "./src/net/*.js",
@@ -48,6 +51,7 @@
     "rrule": "^2.8.1",
     "sharp": "^0.35.6",
     "undici": "^7.27.1",
+    "ws": "^8.23.2",
     "yaml": "^2.8.3"
   }
 }

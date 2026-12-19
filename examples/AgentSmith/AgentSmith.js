@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Agent, AgentSetting } from 'agent-smith';
 import { DbManager } from '../../src/app/db/DbManager.js';
 import { AgentAgent } from '../../src/app/db/models/AgentAgent.js';
+import { DockerServerComponent } from '../../src/app/server/components/DockerServerComponent.js';
 
 import { BrowserExtensionInput } from 'agent-smith/inputs/BrowserExtensionInput';
 import { CalendarInput } from 'agent-smith/inputs/CalendarInput';
@@ -23,6 +24,7 @@ import { WebChatClient } from 'agent-smith/net/client/WebChatClient';
 
 import { BrowserExtensionSkill } from 'agent-smith/skills/ext/BrowserExtensionSkill';
 import { CalendarSkill } from 'agent-smith/skills/ext/CalendarSkill';
+import { DockerSkill } from 'agent-smith/skills/ext/DockerSkill';
 import { EmailSkill } from 'agent-smith/skills/ext/EmailSkill';
 import { HttpSkill } from 'agent-smith/skills/ext/HttpSkill';
 import { MatrixSkill } from 'agent-smith/skills/ext/MatrixSkill';
@@ -89,6 +91,10 @@ export class AgentSmith extends Agent
     this.registerInput(browserExtensionInput);
     this.registerHttpService(browserExtensionInput.createHttpService());
     this.registerSkill(new BrowserExtensionSkill({ browserExtensionInput }));
+
+    const dockerService = new DockerServerComponent();
+    this.registerHttpService(dockerService);
+    this.registerSkill(new DockerSkill({ dockerService }));
 
     const webChatClient = new WebChatClient({ settings: settings.skill.webChat });
     this.registerInput(new WebChatInput({ webChatClient }));

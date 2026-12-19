@@ -16,7 +16,7 @@ import { DbQueryAgentAccounts } from '../queries/DbQueryAgentAccounts.js';
 
 export class AgentAccount extends CoreAgentAccount
 {
-  static permissionNames = Object.freeze(['browser-extension:use', 'statistics:read', 'agent-admin:read', 'agent-admin:write']);
+  static permissionNames = Object.freeze(['browser-extension:use', 'statistics:read', 'agent-admin:read', 'agent-admin:write', 'docker:use']);
   static #permissionSet = new Set(AgentAccount.permissionNames);
 
   static isValidLogin(login)
