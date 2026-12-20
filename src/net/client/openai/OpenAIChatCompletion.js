@@ -13,6 +13,7 @@ export class OpenAIChatCompletion extends OpenAIClient
     request = {},
     averageCharsPerToken = 3.6,
     stream = false,
+    includeMessageNames = true,
     logPrompt = true,
     exchangeLogLabel = null,
   } = {})
@@ -26,6 +27,7 @@ export class OpenAIChatCompletion extends OpenAIClient
 
     this.averageCharsPerToken = averageCharsPerToken;
     this.stream = stream;
+    this.includeMessageNames = includeMessageNames;
     this.logPrompt = logPrompt;
     this.exchangeLogLabel = exchangeLogLabel;
   }
@@ -62,6 +64,7 @@ export class OpenAIChatCompletion extends OpenAIClient
     return messages.map((message) =>
     {
       const cleanMessage = { ...message };
+      if (!this.includeMessageNames) delete cleanMessage.name;
 
       if (
         Array.isArray(cleanMessage.tool_calls)

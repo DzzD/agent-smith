@@ -27,7 +27,9 @@ export class AgentConfig
     AGENT_NAME: ["Agent name", 'string'],
     AGENT_OPENAI_KEY: ["Primary model API key", 'string'],
     AGENT_OPENAI_MAX_CONTEXT_LENGTH: ["Primary model context length", 'number'],
+    AGENT_OPENAI_MESSAGE_NAMES: ["Send message names to the primary model", 'boolean'],
     AGENT_OPENAI_MODEL: ["Primary model", 'string'],
+    AGENT_OPENAI_OPTIONS: ["Additional request options for the primary model (JSON object)", 'json'],
     AGENT_OPENAI_STREAM: ["Stream primary model responses", 'boolean'],
     AGENT_OPENAI_URL: ["Primary model URL", 'string'],
     AGENT_READING_TOOL_MAX_SIZE: ["Maximum amount of data read by tools.", 'size'],
@@ -160,6 +162,10 @@ export class AgentConfig
   {
     if (value === undefined || value === null) return;
     const type = this.getType(key);
+    if (key === 'AGENT_OPENAI_OPTIONS' && (typeof value !== 'object' || Array.isArray(value)))
+    {
+      throw new TypeError('AGENT_OPENAI_OPTIONS must be a JSON object.');
+    }
     if (key === 'AGENT_API_PORT')
     {
       if (Number.isInteger(value) && value >= 0 && value <= 65535) return;
@@ -206,6 +212,7 @@ export class AgentConfig
     if (value !== undefined && type !== 'string')
     {
       if (value.trim() === '') value = undefined;
+      else if (key === 'AGENT_OPENAI_OPTIONS') value = JSON.parse(value);
       else if (type === 'boolean' && /^(?:true|false)$/i.test(value)) value = value.toLowerCase() === 'true';
       else if (type !== 'boolean' && !value.endsWith('%')) value = Number(value);
     }

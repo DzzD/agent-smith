@@ -32,6 +32,13 @@ Après l’import, le `.env` de l’exemple sert au démarrage (identité et adr
 
 Sans surcharge par agent, une valeur globale absente, `null` ou `""` laisse l’environnement de l’agent s’appliquer. Les valeurs globales `false` et `0` restent prioritaires.
 
+Après `npm run db:update`, **Configuration globale → Models and providers** propose `AGENT_OPENAI_MESSAGE_NAMES`.
+Par défaut (`true`), le modèle principal reçoit les champs `name` des messages. Passe le réglage à `false` pour les omettre, sans modifier les noms des outils. Une surcharge par agent est possible et le changement s'applique au prochain appel. Le réglage est aussi utilisable dans le `.env`.
+
+Dans le même groupe, `AGENT_OPENAI_OPTIONS` est un objet JSON qui contient les options d'appel du modèle principal.
+La migration 059 l'initialise avec `{"tool_choice":"auto","parallel_tool_calls":true,"temperature":1,"reasoning_effort":"low"}`.
+Les modifications s'appliquent au prochain appel. Une surcharge par agent remplace l'objet global entier.
+
 Pour les fournisseurs du groupe **Skill : OpenAI Chat**, les URL et les clés API sont lues uniquement en base. Après `npm run db:update`, configure-les dans la configuration globale. La migration 054 conserve les valeurs globales, reprend les URL par agent lorsqu'elles concordent et supprime les anciennes surcharges de ce groupe. Si plusieurs URL diffèrent sans valeur globale, la migration s'arrête : garde la même URL souhaitée pour le fournisseur sur les agents concernés, puis relance-la. Les surcharges que tu ajoutes ensuite depuis la console restent prioritaires.
 
 ## Canal Email

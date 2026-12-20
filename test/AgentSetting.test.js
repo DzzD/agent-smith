@@ -207,6 +207,7 @@ test('reads related settings together and uses environment only for missing valu
   assert.equal(query.mock.callCount(), 2);
   assert.deepEqual(query.mock.calls[1].arguments[1], [
     'AGENT_OPENAI_URL', 'AGENT_OPENAI_KEY', 'AGENT_OPENAI_MODEL', 'AGENT_OPENAI_STREAM', 'AGENT_OPENAI_MAX_CONTEXT_LENGTH',
+    'AGENT_OPENAI_MESSAGE_NAMES', 'AGENT_OPENAI_OPTIONS',
   ]);
   assert.equal(configured.client.model.read, undefined);
   assert.equal(await configured.skill.matrix.url, undefined);
@@ -219,6 +220,7 @@ test('reads related settings together and uses environment only for missing valu
   ]);
   assert.deepEqual(model, {
     url: 'https://models.example.invalid/', apiKey: '', model: 'primary', stream: false, maxContextSize: undefined,
+    includeMessageNames: undefined, options: undefined,
   });
 
   rows.push(
@@ -237,6 +239,15 @@ test('reads related settings together and uses environment only for missing valu
   assert.equal(agent.openAIStream, false);
   const client = await agent.getModelClient();
   assert.equal(client.request.model, 'primary');
+  assert.equal(client.includeMessageNames, true);
+  assert.deepEqual(agent.getModelCallOptions(), { tool_choice: 'auto', parallel_tool_calls: true, temperature: 1, reasoning_effort: 'low' });
+  rows.push({ key: 'AGENT_OPENAI_OPTIONS', value: { temperature: 0, parallel_tool_calls: false }, source: 'global' });
+  assert.equal(await agent.getModelClient(), client);
+  assert.deepEqual(agent.getModelCallOptions(), { temperature: 0, parallel_tool_calls: false });
+  rows.push({ key: 'AGENT_OPENAI_MESSAGE_NAMES', value: false, source: 'global' });
+  assert.equal((await agent.getModelClient()).includeMessageNames, false);
+  rows[rows.length - 1] = { key: 'AGENT_OPENAI_MESSAGE_NAMES', value: true, source: 'agent' };
+  assert.equal((await agent.getModelClient()).includeMessageNames, true);
   assert.equal(agent.name, 'Agent from environment');
   rows = [
     { key: 'AGENT_OPENAI_MODEL', value: 'updated', source: 'agent' },

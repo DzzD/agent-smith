@@ -105,6 +105,35 @@ test('OpenAIChatCompletion can send a prompt without logging it', async (context
   assert.equal(postJson.mock.calls[0].arguments[1].messages[0].content, 'Private test context');
 });
 
+test('Agent omits message names only when disabled, preserving tool function names', async (contextTest) =>
+{
+  const toolCall = { id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{}' } };
+  const messages = [
+    { role: 'user', name: 'participant', content: 'Hello' },
+    { role: 'assistant', name: 'assistant', tool_calls: [toolCall] },
+    { role: 'tool', name: 'lookup', tool_call_id: 'call_1', content: 'Result' },
+  ];
+  const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }];
+  const fetch = contextTest.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { role: 'assistant', content: 'Done' } }] }));
+  contextTest.mock.method(console, 'debug', () => {});
+
+  for (const value of [undefined, 'false', 'true'])
+  {
+    const settings = new AgentSetting({ env: { AGENT_OPENAI_URL: 'https://example.test/', AGENT_OPENAI_MESSAGE_NAMES: value } });
+    const agent = new Agent(await settings.prepare());
+    await (await agent.getModelClient()).generate({ input: messages, tools });
+  }
+
+  const [defaultRequest, disabledRequest, enabledRequest] = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body));
+  assert.deepEqual(defaultRequest.messages.map(message => message.name), ['participant', 'assistant', 'lookup']);
+  assert.ok(disabledRequest.messages.every(message => !Object.hasOwn(message, 'name')));
+  assert.deepEqual(disabledRequest.messages[1].tool_calls, [toolCall]);
+  assert.equal(disabledRequest.messages[2].tool_call_id, toolCall.id);
+  assert.equal(disabledRequest.tools[0].function.name, 'lookup');
+  assert.deepEqual(enabledRequest.messages, defaultRequest.messages);
+});
+
 test('Agent uses a separate memory client without logging memory prompts or responses', async (contextTest) =>
 {
   const settings = new AgentSetting({ env: {

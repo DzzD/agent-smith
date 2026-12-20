@@ -472,24 +472,9 @@ ${triggerState}</runtime_protocol>
 //   Before sending a user-facing message, compare it with your previous message and remove any unnecessary repetition or rephrasing. Repeat information only if the user requests it or new context requires it.
 //   Never return plain assistant text. Always communicate with the user through the messaging tool for the current channel.
 // </mandatory_rules_for_reply>
-  getModelCallOptions({ streamId })
+  getModelCallOptions()
   {
-    return {
-        // session_id: streamId,
-        // prompt_cache_key: streamId,
-        // noCache: false,
-        // cache: {"ttl": 300},
-        // extra_body: {
-        //   "thinking": {"type": "disabled"}
-        // },
-        tool_choice: 'auto',
-        parallel_tool_calls: true,
-        temperature: 1,
-        top_p: 0.9,
-        user_id: streamId,
-        reasoning_effort: 'none',
-        allowed_openai_params: ['reasoning_effort',],
-    };
+    return this.settings.runtime.state.openAIOptions;
   }
 
   async onNoToolCallError(agentInput, streamId, content)
@@ -575,13 +560,14 @@ ${triggerState}</runtime_protocol>
   }
 
 
-  createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream } = this)
+  createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream, openAIMessageNames } = this)
   {
     return new OpenAIChatCompletion({
       apiKey: openAIKey,
       request: { model: openAIModel },
       url: openAIUrl,
       stream: openAIStream,
+      includeMessageNames: openAIMessageNames,
     });
   }
 
@@ -592,13 +578,15 @@ ${triggerState}</runtime_protocol>
 
   async #readModelClient()
   {
-    const { openAIUrl, openAIKey, openAIModel, openAIStream } = await this.settings.refreshRuntime();
+    const { openAIUrl, openAIKey, openAIModel, openAIStream, openAIMessageNames } = await this.settings.refreshRuntime();
     const previous = this.#modelClientSettings;
     if (!this.openAIClient || previous?.url !== openAIUrl || previous?.apiKey !== openAIKey
-      || previous?.model !== openAIModel || previous?.stream !== openAIStream)
+      || previous?.model !== openAIModel || previous?.stream !== openAIStream || previous?.includeMessageNames !== openAIMessageNames)
     {
-      this.openAIClient = this.createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream });
-      this.#modelClientSettings = { url: openAIUrl, apiKey: openAIKey, model: openAIModel, stream: openAIStream };
+      this.openAIClient = this.createOpenAIClient({ openAIUrl, openAIKey, openAIModel, openAIStream, openAIMessageNames });
+      this.#modelClientSettings = {
+        url: openAIUrl, apiKey: openAIKey, model: openAIModel, stream: openAIStream, includeMessageNames: openAIMessageNames,
+      };
     }
     return this.openAIClient;
   }
@@ -842,7 +830,7 @@ ${triggerState}</runtime_protocol>
         context = await this.getContext(streamId, null, agentInput);
         signal?.throwIfAborted();
         const tools = this.buildModelTools(undefined, streamId);
-        const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ instructions, input, tools, ...modelOptions });
+        const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ ...modelOptions, instructions, input, tools });
         options = buildOptions(context);
         averageCharsPerToken = modelClient.averageCharsPerToken;
         contextSize = modelClient.getContextTokenSize(options);

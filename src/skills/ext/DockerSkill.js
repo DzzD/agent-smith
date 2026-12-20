@@ -8,7 +8,10 @@ export class DockerSkill extends AgentSkill
   {
     super();
     this.#dockerService = dockerService;
-    this.description = 'Lists connected Docker workspaces and runs Bash commands inside them.';
+    this.description = 'Lists connected Docker workspaces and runs Bash commands inside them. ' +
+      'When Git is available and the project is a Git repository, always use Git to track changes. ' +
+      'Check git status before editing to identify existing changes, then review git status and git diff after editing. ' +
+      'Do not commit or push unless explicitly requested.';
     this.tools = [
       {
         type: 'function',

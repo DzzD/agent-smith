@@ -33,6 +33,8 @@ const sections = {
       ...openAI('AGENT_OPENAI'),
       stream: 'AGENT_OPENAI_STREAM',
       maxContextSize: 'AGENT_OPENAI_MAX_CONTEXT_LENGTH',
+      includeMessageNames: 'AGENT_OPENAI_MESSAGE_NAMES',
+      options: 'AGENT_OPENAI_OPTIONS',
     },
     memoryModel: { url: 'AGENT_MEMORY_MODEL_URL', apiKey: 'AGENT_MEMORY_MODEL_KEY', model: 'AGENT_MEMORY_MODEL_NAME' },
   },
@@ -96,6 +98,8 @@ const agentDefaults = {
   openAIKey: null,
   openAIModel: null,
   openAIStream: false,
+  openAIMessageNames: true,
+  openAIOptions: Object.freeze({ tool_choice: 'auto', parallel_tool_calls: true, temperature: 1, reasoning_effort: 'low' }),
   maxContextSize: AgentUtils.defaultMaxContextSize,
   readingToolMaxSize: '2%',
   inlineToolMaxSize: '4%',
@@ -210,6 +214,8 @@ export class AgentSetting
       openAIKey: model.apiKey,
       openAIModel: model.model,
       openAIStream: model.stream === true,
+      openAIMessageNames: model.includeMessageNames ?? undefined,
+      openAIOptions: model.options ?? undefined,
       maxContextSize: model.maxContextSize ?? undefined,
     }, true);
   }
