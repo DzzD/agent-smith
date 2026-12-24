@@ -70,13 +70,19 @@ test('keeps reply formatting in the current browser extension stream and require
   ]);
 });
 
-test('exposes browser extension chat messaging from Matrix without exposing browser controls', async () =>
+test('exposes shared browser sessions from Matrix without exposing chat-bound control', async () =>
 {
   const streamId = 'browser-extension-chat';
   const sent = [];
   const streams = [{ streamId, label: 'Browser chat' }];
   const browserExtensionInput = {
     hasStream: () => false,
+    listBrowserSessions: () => [{ browserId: 'shared-browser', login: 'owner' }],
+    async runBrowserSessionAction(browserId, type, params)
+    {
+      assert.deepEqual([browserId, type, params], ['shared-browser', 'list-tabs', {}]);
+      return { tabs: [{ tabId: 12 }] };
+    },
     listStreams: async (id) => { assert.equal(id, undefined); return streams; },
     sendMessage: async (...args) => sent.push(args),
   };
@@ -85,9 +91,12 @@ test('exposes browser extension chat messaging from Matrix without exposing brow
   agent.registerSkill(skill);
   const context = { streamId: 'matrix-room', agentInput: { source: 'matrix' } };
   const tools = agent.buildModelTools(new Set(), context.streamId).map(({ function: fn }) => fn.name);
-  assert.deepEqual(tools.filter(name => name.startsWith('browser_extension_') || name === 'send_browser_extension_message'), [
+  assert.deepEqual(tools.filter(name => name.startsWith('browser_') || name === 'send_browser_extension_message'), [
     'browser_extension_list_streams', 'browser_extension_list_stream_users', 'send_browser_extension_message',
+    'browser_list', 'browser_list_tabs', 'browser_open_window', 'browser_inspect', 'browser_click', 'browser_execute_javascript',
   ]);
+  assert.deepEqual(await skill.execute('browser_list', {}, context), { browsers: [{ browserId: 'shared-browser', login: 'owner' }] });
+  assert.deepEqual(await skill.execute('browser_list_tabs', { browserId: 'shared-browser' }, context), { tabs: [{ tabId: 12 }] });
   assert.deepEqual(await skill.execute('browser_extension_list_streams', {}, context), { streams });
   assert.deepEqual(await skill.execute('send_browser_extension_message', { streamId, message: 'Bonjour', url: null }, context), { success: true });
   assert.deepEqual(sent, [[streamId, 'Bonjour', null, 'text', [], context]]);

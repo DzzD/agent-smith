@@ -4,6 +4,14 @@ import { Agent } from '../src/Agent.js';
 import { WebChatInput } from '../src/inputs/WebChatInput.js';
 import { WebChatSkill } from '../src/skills/ext/WebChatSkill.js';
 
+test('WebChat skill documents language hints for HTML code blocks without Markdown', () =>
+{
+  const skill = new WebChatSkill({ webChatClient: {} });
+  assert.match(skill.usage, /<pre><code class="language-python">/);
+  assert.match(skill.usage, /detect it automatically/);
+  assert.match(skill.usage, /Never wrap code with backticks/);
+});
+
 test('WebChat skill uploads an image from the calling stream', async (testContext) =>
 {
   const data = Buffer.from('avatar-image');

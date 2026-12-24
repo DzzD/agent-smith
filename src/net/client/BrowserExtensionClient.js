@@ -10,10 +10,12 @@ export class BrowserExtensionClient
 
   static #requestRetentionMs = 30 * 60 * 1000;
   static #controlLeaseMs = 15_000;
+  static #remoteLeaseMs = 60_000;
   static #uuidV4 = '[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}';
   static #streamIdPattern = new RegExp(`^${BrowserExtensionClient.#uuidV4}$`);
   static #statusPathPattern = new RegExp(`^/requests/(${BrowserExtensionClient.#uuidV4})$`);
   static #resultPathPattern = new RegExp(`^/requests/(${BrowserExtensionClient.#uuidV4})/actions/(${BrowserExtensionClient.#uuidV4})$`);
+  static #sessionPathPattern = new RegExp(`^/requests/browser-sessions/(${BrowserExtensionClient.#uuidV4})$`);
   static #chatPathPattern = new RegExp(`^/requests/chats/(${BrowserExtensionClient.#uuidV4})$`);
   static #attachmentPathPattern = new RegExp(`^/requests/chats/(${BrowserExtensionClient.#uuidV4})/attachments/(${BrowserExtensionClient.#uuidV4})$`);
   static #inlineImages = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp']);
@@ -27,6 +29,7 @@ export class BrowserExtensionClient
   #chatSubscriptions = new Map();
   #deletingStreams = new Set();
   #browserControls = new Map();
+  #browserSessions = new Map();
   #integration;
   #stopping = false;
 
@@ -47,6 +50,7 @@ export class BrowserExtensionClient
   {
     this.#stopping = true;
     for (const streamId of this.#browserControls.keys()) this.#setBrowserControl(streamId, null);
+    for (const browserId of this.#browserSessions.keys()) this.#closeBrowserSession(browserId);
     for (const subscribers of this.#chatSubscriptions.values())
     {
       for (const response of subscribers) response.end();
@@ -124,6 +128,11 @@ export class BrowserExtensionClient
     }
 
     this.#pruneExpiredState();
+    const sessionPath = BrowserExtensionClient.#sessionPathPattern.exec(pathname);
+    if (method === 'POST' && sessionPath)
+    {
+      return this.#handleBrowserSession(request, response, account, sessionPath[1]);
+    }
     if (method === 'POST' && url === '/requests/browser-control')
     {
       return this.#handleBrowserControl(request, response, account);
@@ -309,6 +318,110 @@ export class BrowserExtensionClient
     for (const [streamId, control] of this.#browserControls)
     {
       if (control.expiresAt <= Date.now()) this.#setBrowserControl(streamId, null);
+    }
+    for (const [browserId, session] of this.#browserSessions)
+    {
+      if (session.expiresAt <= Date.now()) this.#closeBrowserSession(browserId);
+    }
+  }
+
+  #closeBrowserSession(browserId)
+  {
+    const session = this.#browserSessions.get(browserId);
+    this.#browserSessions.delete(browserId);
+    session.pending?.reject(new Error(BrowserExtensionClient.#browserUnavailable));
+    session.deliver?.(null);
+  }
+
+  async #handleBrowserSession(request, response, account, browserId)
+  {
+    const payload = await this.#readJson(request, 128 * 1024);
+    if (payload.error) return this.#json(response, payload.status, { error: payload.error });
+    if (this.#stopping) return this.#json(response, 503, { error: BrowserExtensionClient.#browserUnavailable });
+    this.#pruneExpiredState();
+    const { operation, actionId, result, error } = payload.data ?? {};
+    const session = this.#browserSessions.get(browserId);
+    if (operation === 'claim' && !session)
+    {
+      const { uuid: accountUuid, login } = account;
+      this.#browserSessions.set(browserId, { accountUuid, login, expiresAt: Date.now() + BrowserExtensionClient.#remoteLeaseMs });
+      return this.#json(response, 200, { browserId });
+    }
+    if (!session || session.accountUuid !== account.uuid)
+    {
+      return this.#json(response, 404, { error: BrowserExtensionClient.#browserUnavailable });
+    }
+    if (operation === 'release')
+    {
+      this.#closeBrowserSession(browserId);
+      return this.#json(response, 200, { released: true });
+    }
+    if ((operation === 'check' || operation === 'result') && session.pending?.command.id === actionId
+      && session.pending.delivered && session.pending.command.expiresAt > Date.now())
+    {
+      if (operation === 'result')
+      {
+        if (typeof error === 'string') session.pending.reject(new Error(error.slice(0, 500)));
+        else session.pending.resolve(result);
+      }
+      return this.#json(response, 200, { accepted: true });
+    }
+    if (operation !== 'poll' || session.deliver)
+    {
+      return this.#json(response, 409, { error: 'Invalid browser session operation.' });
+    }
+    session.expiresAt = Date.now() + BrowserExtensionClient.#remoteLeaseMs;
+    if (session.pending && !session.pending.delivered)
+    {
+      session.pending.delivered = true;
+      return this.#json(response, 200, { action: session.pending.command });
+    }
+    await new Promise(resolve =>
+    {
+      const finish = (action) =>
+      {
+        clearTimeout(timer);
+        response.off('close', onClose);
+        delete session.deliver;
+        if (!response.destroyed) this.#json(response, 200, { action });
+        resolve();
+      };
+      const onClose = () => finish(null);
+      const timer = setTimeout(onClose, 20_000);
+      response.once('close', onClose);
+      session.deliver = finish;
+    });
+  }
+
+  listBrowserSessions()
+  {
+    this.#pruneExpiredState();
+    return Array.from(this.#browserSessions, ([browserId, { login }]) => ({ browserId, login }));
+  }
+
+  async runBrowserSessionAction(browserId, type, params = {})
+  {
+    this.#pruneExpiredState();
+    const session = this.#browserSessions.get(browserId);
+    if (!session) throw new Error(BrowserExtensionClient.#browserUnavailable);
+    if (session.pending) throw new Error('A browser extension action is already running.');
+
+    const timeoutMs = type === 'execute-javascript' ? 35_000 : 15_000;
+    const command = { id: randomUUID(), type, params, expiresAt: Date.now() + timeoutMs };
+    let timer;
+    try
+    {
+      return await new Promise((resolve, reject) =>
+      {
+        timer = setTimeout(() => reject(new Error('The browser extension action expired.')), timeoutMs);
+        session.pending = { command, resolve, reject, delivered: Boolean(session.deliver) };
+        if (session.deliver) session.deliver(command);
+      });
+    }
+    finally
+    {
+      clearTimeout(timer);
+      delete session.pending;
     }
   }
 

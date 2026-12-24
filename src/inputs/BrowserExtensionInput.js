@@ -126,6 +126,16 @@ export class BrowserExtensionInput extends AgentInput
     return this.#client.runBrowserAction(streamId, type, params);
   }
 
+  listBrowserSessions()
+  {
+    return this.#client.listBrowserSessions();
+  }
+
+  async runBrowserSessionAction(browserId, type, params)
+  {
+    return await this.#client.runBrowserSessionAction(browserId, type, params);
+  }
+
   async answer(streamId, message, url = null, format = 'text', filenames = [])
   {
     await this.#client.sendReply(streamId, async (requestId) =>

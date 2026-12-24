@@ -90,6 +90,33 @@ test('serves separately authorized components on a single listener', async (t) =
   assert.equal((await request('', { login: 'stats-only' })).status, 403);
 });
 
+test('routes shared browser actions without a chat and rejects revoked or foreign browser sessions', async (t) =>
+{
+  const { input, request } = await startBrowserExtension(t, { onInput: () => assert.fail('Browser actions must not create chat messages') });
+  const browserId = randomUUID();
+  const post = (operation, fields = {}, login) => request(`/browser-sessions/${browserId}`, { method: 'POST', body: { operation, ...fields }, login });
+  assert.deepEqual(input.listBrowserSessions(), []);
+  assert.equal((await post('claim', {}, 'stats-only')).status, 403);
+  assert.equal((await post('claim')).status, 200);
+  assert.deepEqual(input.listBrowserSessions(), [{ browserId, login: 'owner' }]);
+  assert.equal((await post('poll', {}, 'guest')).status, 404);
+
+  const pending = input.runBrowserSessionAction(browserId, 'list-tabs', {});
+  const { data: { action } } = await post('poll');
+  assert.equal(action.type, 'list-tabs');
+  assert.equal((await post('result', { actionId: action.id }, 'guest')).status, 404);
+  assert.equal((await post('check', { actionId: action.id })).status, 200);
+  const result = { tabs: [{ tabId: 4 }] };
+  assert.equal((await post('result', { actionId: action.id, result })).status, 200);
+  assert.deepEqual(await pending, result);
+
+  const revoked = assert.rejects(input.runBrowserSessionAction(browserId, 'list-tabs', {}), /unavailable/);
+  assert.equal((await post('release')).status, 200);
+  await revoked;
+  assert.deepEqual(input.listBrowserSessions(), []);
+  await assert.rejects(input.runBrowserSessionAction(browserId, 'list-tabs', {}), /unavailable/);
+});
+
 test('notifies two authenticated views of the same chat after a message is persisted', async (t) =>
 {
   const events = [];

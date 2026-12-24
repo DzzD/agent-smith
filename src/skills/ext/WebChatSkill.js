@@ -238,6 +238,10 @@ export class WebChatSkill extends AgentSkill
     - Use format "html" whenever any formatting is needed.
     - Never use Markdown, regardless of the selected format.
     - HTML formatting is supported.
+    - For a code block in format "html", use <pre><code class="language-python">print(&quot;Hello&quot;)</code></pre>.
+    - Replace python with the actual language (e.g. javascript, bash, sql, json, yaml, xml). Escape HTML characters in the code text.
+    - Omit the language class only when the language is unknown; WebChat can detect it automatically. Use language-plaintext for plain output.
+    - Never wrap code with backticks. WebChat adds the highlighting toggle and a button that copies only the plain code text.
     - Always format Webchat messages using clean, well-structured HTML. Ensure that messages are visually appealing, readable, and easy to scan.
     - Use the following example as a visual formatting reference, not as a rigid template. Adapt the structure and formatting to the content and length of each message. Keep short messages simple.
     - Never use Markdown.
