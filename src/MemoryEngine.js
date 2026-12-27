@@ -53,6 +53,7 @@ export class MemoryEngine
   `;
 
   #queue = [];
+  #topicCache = new Map();
   #facts = [];
   #mediumFacts = [];
   #savedFacts = [];
@@ -229,7 +230,12 @@ export class MemoryEngine
   {
     this.#controller?.abort();
     this.#controller = null;
+    for (const entry of this.#queue)
+    {
+      if (entry.type === 'memory_blocks') entry.reject(new Error('Memory engine stopped.'));
+    }
     this.#queue.length = 0;
+    this.#topicCache.clear();
     this.#storageQueue.length = 0;
     this.#recallQueue.clear();
     await Promise.all([this.#worker, this.#storageWorker, this.#recallWorker, ...this.#consolidationJobs]);
@@ -243,6 +249,16 @@ export class MemoryEngine
     this.#queue.push(entry);
     this.#wake();
     if (event.type === 'input_message') this.scheduleRecall(entry.event, entry.recentEvents);
+  }
+
+  async prepareMemoryBlocks()
+  {
+    if (!this.#controller) return this.#blocks;
+
+    const { promise, resolve, reject } = Promise.withResolvers();
+    this.#queue.push({ type: 'memory_blocks', resolve, reject });
+    this.#wake();
+    return await promise;
   }
 
   getMemoryBlocks()
@@ -737,6 +753,23 @@ export class MemoryEngine
         {
           const entry = this.#queue.shift();
 
+          if (entry.type === 'memory_blocks')
+          {
+            try
+            {
+              await this.#refreshMemoryLimits();
+              await this.#enrichFactTopics(signal, this.#topicCache);
+              await this.#persistMemory(this.#facts, this.#mediumFacts);
+              this.#refreshBlocks(Date.now());
+              entry.resolve(this.#blocks);
+            }
+            catch (error)
+            {
+              entry.reject(error);
+            }
+            continue;
+          }
+
           try
           {
             await this.#processEvent(entry, signal);
@@ -764,7 +797,7 @@ export class MemoryEngine
   {
     await this.#refreshMemoryLimits();
     const topicCache = new Map();
-    await this.#enrichCurrentStreamFactTopics(event.channel, event.stream, topicCache, signal);
+    await this.#enrichFactTopics(signal, topicCache);
     const eventWithTopic = { ...event, topic: await this.#resolveStreamTopic(event.channel, event.stream, topicCache, signal) };
     let history = [];
     if (this.maxRecentEvents > 0)
@@ -815,7 +848,7 @@ export class MemoryEngine
     }
   }
 
-  async #enrichCurrentStreamFactTopics(channel, stream, topicCache, signal)
+  async #enrichFactTopics(signal, topicCache)
   {
     const now = Date.now();
     const short = this.#getRetained(this.#facts, 'short_term', now, this.maxRetentionMs, this.maxTokens);
@@ -823,11 +856,7 @@ export class MemoryEngine
     const retained = [
       ...this.#facts.slice(short.count).map(fact => ({ fact, facts: this.#facts })),
       ...this.#mediumFacts.slice(medium.count).map(fact => ({ fact, facts: this.#mediumFacts })),
-    ].filter(({ fact }) =>
-    {
-      const origin = MemoryEngine.#getFactOrigin(fact);
-      return !origin.channel || !origin.stream || (origin.channel === channel && origin.stream === stream);
-    });
+    ];
     let changed = false;
 
     for (const { fact, facts } of retained)
@@ -843,6 +872,12 @@ export class MemoryEngine
     if (changed) this.#refreshBlocks(now);
   }
 
+  static #normalizeTopic(value)
+  {
+    const topic = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+    return topic || null;
+  }
+
   static #getFactOrigin(fact)
   {
     const openingTag = /<fact\b([^>]*)>/.exec(fact.xml)?.[1] ?? '';
@@ -851,27 +886,26 @@ export class MemoryEngine
     return {
       channel: typeof fact.channel === 'string' ? fact.channel : attributes.get('channel'),
       stream: typeof fact.stream === 'string' ? fact.stream : attributes.get('stream'),
-      topic: typeof fact.topic === 'string' && fact.topic.trim() ? fact.topic : attributes.get('topic'),
+      topic: MemoryEngine.#normalizeTopic(attributes.get('topic')) ?? MemoryEngine.#normalizeTopic(fact.topic),
     };
   }
 
   async #resolveFactTopic(fact, topicCache, signal)
   {
     const { channel, stream, topic: existingTopic } = MemoryEngine.#getFactOrigin(fact);
-
-    if (existingTopic)
-    {
-      return fact.topic === existingTopic && fact.channel === channel && fact.stream === stream
-        ? fact
-        : { ...fact, channel, stream, topic: existingTopic };
-    }
-
-    const topic = channel && stream
+    const topic = existingTopic ?? (channel && stream
       ? await this.#resolveStreamTopic(channel, stream, topicCache, signal)
-      : MemoryEngine.#unknownTopic;
+      : MemoryEngine.#unknownTopic);
+
     const xml = fact.xml.replace(/<fact\b([^>]*)>/, (_, currentAttributes) =>
-      `<fact${currentAttributes} topic="${AgentUtils.escapeXmlAttribute(topic)}">`);
-    return { ...fact, channel, stream, topic, xml };
+    {
+      const attributes = currentAttributes.replace(/\s+topic="[^"]*"/g, '');
+      return '<fact' + attributes + ' topic="' + AgentUtils.escapeXmlAttribute(topic) + '">';
+    });
+
+    return fact.topic === topic && fact.channel === channel && fact.stream === stream && fact.xml === xml
+      ? fact
+      : { ...fact, channel, stream, topic, xml };
   }
 
   async #resolveStreamTopic(channel, stream, topicCache, signal)
@@ -885,10 +919,8 @@ export class MemoryEngine
         if (!input?.getStreamTopic) return MemoryEngine.#unknownTopic;
         try
         {
-          const topic = await input.getStreamTopic(stream);
-          return typeof topic === 'string' && topic.trim()
-            ? topic.trim().replace(/\s+/g, ' ')
-            : MemoryEngine.#unknownTopic;
+          const topic = MemoryEngine.#normalizeTopic(await input.getStreamTopic(stream));
+          return topic ?? MemoryEngine.#unknownTopic;
         }
         catch (error)
         {

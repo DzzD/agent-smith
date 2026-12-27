@@ -1304,6 +1304,7 @@ ${triggerState}</runtime_protocol>
     }
 
     const memoryEngine = input.source === 'task' ? null : this.memoryEngine;
+    await memoryEngine?.prepareMemoryBlocks?.();
     const memoryBlocks = memoryEngine?.getMemoryBlocks() ?? [];
     const recallBlock = memoryEngine?.getRecallBlock?.(input.source, streamId);
     const memorySections = {};

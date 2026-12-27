@@ -477,7 +477,7 @@ test('MemoryEngine evicts the oldest facts by token budget and expires facts onl
   assert.strictEqual(engine.getMemoryBlocks(), empty);
 });
 
-test('MemoryEngine records the current topic once and enriches old facts only when their stream is processed', async (t) =>
+test('MemoryEngine resolves missing topics for every retained stream when processing events', async (t) =>
 {
   const now = Date.parse('2026-12-08T13:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now });
@@ -526,12 +526,12 @@ test('MemoryEngine records the current topic once and enriches old facts only wh
   const blocks = engine.getMemoryBlocks();
   assert.match(blocks[0], /stream="room&amp;one" topic="Current &quot;topic&quot; &amp; context">Old fact/);
   assert.match(blocks[0], /topic="Original topic">Existing/);
-  assert.match(blocks[0], /channel="matrix" stream="other">Untouched/);
+  assert.match(blocks[0], /channel="matrix" stream="other" topic="unknown topic">Untouched/);
   assert.match(blocks[0], /topic="Current &quot;topic&quot; &amp; context">New fact/);
   assert.equal(save.mock.callCount(), 1);
   const persisted = save.mock.calls[0].arguments[1];
   assert.equal(persisted[0].topic, 'Current "topic" & context');
-  assert.equal(persisted[1].topic, undefined);
+  assert.equal(persisted[1].topic, 'unknown topic');
   assert.equal(persisted[2].topic, 'Original topic');
 
   input.getStreamTopic = async () => 'Renamed topic';
@@ -624,6 +624,10 @@ test('MemoryEngine restores and trims snapshots before processing queued events'
   const expired = { createdAt: now - 1000, xml: '  <fact>Expired</fact>' };
   const oversized = { createdAt: now - 500, xml: `  <fact>${'x'.repeat(250)}</fact>` };
   const retained = { createdAt: now - 100, xml: '  <fact datetime="original" channel="matrix" stream="room">Retained</fact>' };
+  const enrichedRetained = {
+    ...retained, channel: 'matrix', stream: 'room', topic: 'unknown topic',
+    xml: '  <fact datetime="original" channel="matrix" stream="room" topic="unknown topic">Retained</fact>',
+  };
   const agentUuid = '7b18ea6b-5233-434f-9016-372c3a85d255';
   const load = t.mock.method(AgentAgent, 'loadShortMemory', () => pendingLoad.promise);
   const save = t.mock.method(AgentAgent, 'saveShortMemory', async () => {});
@@ -650,7 +654,7 @@ test('MemoryEngine restores and trims snapshots before processing queued events'
   assert.deepEqual(load.mock.calls[0].arguments, [agentUuid]);
   assert.deepEqual(save.mock.calls[0].arguments, [agentUuid, [retained]]);
   const [restored, added] = save.mock.calls[1].arguments[1];
-  assert.deepEqual(restored, retained);
+  assert.deepEqual(restored, enrichedRetained);
   assert.deepEqual(added, {
     createdAt: now,
     xml: `  <fact datetime="${new Date(now).toISOString()}" channel="webchat" stream="other" topic="unknown topic">New fact</fact>`,
@@ -658,11 +662,11 @@ test('MemoryEngine restores and trims snapshots before processing queued events'
   });
   engine.injectEvent({ channel: 'webchat', stream: 'other', content: null });
   await setImmediate();
-  assert.equal(save.mock.callCount(), 2);
+  assert.equal(save.mock.callCount(), 3);
   t.mock.timers.tick(1000);
   engine.injectEvent({ channel: 'webchat', stream: 'other', content: null });
   await setImmediate();
-  assert.deepEqual(save.mock.calls[2].arguments, [agentUuid, []]);
+  assert.deepEqual(save.mock.calls[3].arguments, [agentUuid, []]);
   assert.deepEqual(engine.getMemoryBlocks(), []);
 });
 
@@ -1041,4 +1045,73 @@ test('Agent includes current members and shared memory in the request budget wit
   assert.doesNotMatch(JSON.stringify(saved), /<memory>|<current_stream_members|<runtime_state>/);
   assert.doesNotMatch(JSON.stringify(memoryRequests), /<current_stream_members|<runtime_state>/);
   assert.equal(generateFact.mock.callCount(), memoryRequests.length);
+});
+test('MemoryEngine completes missing short and medium topics once per stream when preparing blocks', async (t) =>
+{
+  const now = Date.parse('2026-12-08T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const fact = (channel, stream, text, topic) => ({
+    createdAt: now,
+    xml: `  <fact channel="${channel}" stream="${stream}"${topic ? ` topic="${topic}"` : ''}>${text}</fact>`,
+  });
+  const snapshot = {
+    shortTerm: [
+      fact('webchat', 'room', 'First'),
+      fact('webchat', 'room', 'Second'),
+      fact('matrix', 'other', 'Matrix fact'),
+      fact('webchat', 'existing', 'Existing', 'Already known'),
+    ],
+    mediumTerm: [fact('webchat', 'medium', 'Medium fact')],
+  };
+  t.mock.method(AgentAgent, 'loadShortMemory', async () => snapshot);
+  const save = t.mock.method(AgentAgent, 'saveShortMemory', async () => {});
+  const calls = [];
+  const agent = new Agent();
+  const webchat = new AgentInput({ source: 'webchat' });
+  webchat.getStreamTopic = async (stream) =>
+  {
+    calls.push(`webchat:${stream}`);
+    if (stream === 'room') return '  Room   & "One"  ';
+    return null;
+  };
+  const matrix = new AgentInput({ source: 'matrix' });
+  matrix.getStreamTopic = async (stream) =>
+  {
+    calls.push(`matrix:${stream}`);
+    throw new Error('Unavailable');
+  };
+  agent.registerInput(webchat);
+  agent.registerInput(matrix);
+  t.mock.method(console, 'warn', () => {});
+  const engine = new MemoryEngine({
+    agent, agentUuid: 'prepare-topics-agent',
+    llm: { generate: async () => ({ assistant_text: '{"keep":[]}' }) },
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 100000,
+  });
+  t.after(() => engine.stop());
+  await engine.start();
+
+  const blocks = await engine.prepareMemoryBlocks();
+  assert.equal(blocks.length, 2);
+  assert.match(blocks[0], /<medium_term>/);
+  assert.match(blocks[0], /stream="medium" topic="unknown topic">Medium fact/);
+  assert.match(blocks[1], /stream="room" topic="Room &amp; &quot;One&quot;">First/);
+  assert.match(blocks[1], /stream="room" topic="Room &amp; &quot;One&quot;">Second/);
+  assert.match(blocks[1], /stream="other" topic="unknown topic">Matrix fact/);
+  assert.match(blocks[1], /stream="existing" topic="Already known">Existing/);
+  assert.deepEqual(calls.sort(), ['matrix:other', 'webchat:medium', 'webchat:room']);
+
+  const persisted = save.mock.calls.at(-1).arguments[1];
+  assert.equal(persisted.shortTerm[0].topic, 'Room & "One"');
+  assert.equal(persisted.shortTerm[1].topic, 'Room & "One"');
+  assert.equal(persisted.shortTerm[2].topic, 'unknown topic');
+  assert.equal(persisted.shortTerm[3].topic, 'Already known');
+  assert.equal(persisted.mediumTerm[0].topic, 'unknown topic');
+  for (const item of [...persisted.shortTerm, ...persisted.mediumTerm])
+  {
+    assert.equal((item.xml.match(/\s+topic=/g) ?? []).length, 1);
+  }
+
+  await engine.prepareMemoryBlocks();
+  assert.equal(calls.length, 3, 'resolved and fallback topics must be cached across block preparations');
 });
