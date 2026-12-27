@@ -388,7 +388,7 @@ ${triggerState}</runtime_protocol>
     return { reservedTokens, inputBudget, targetSize };
   }
 
-  buildRuntimeStatePrompt(agentInput, streamId, longTermIndex = null)
+  buildRuntimeStatePrompt(agentInput, streamId, longTermIndex = null, taskProgress = null)
   {
     const streamKey = this.getStreamKey(agentInput, streamId);
     const stats = this.lastModelCallStats.get(streamKey);
@@ -403,6 +403,11 @@ ${triggerState}</runtime_protocol>
       `  <context_limit tokens="${this.maxContextSize}" source="configured"`
         + ` compaction_threshold_tokens="${contextBudget.inputBudget}" compaction_target_tokens="${contextBudget.targetSize}" />`,
     ];
+    if (taskProgress)
+    {
+      const { current, max, remaining } = taskProgress;
+      lines.push(`  <task_progress>turn#${current} of ${max} max allowed, remaining ${remaining} turns</task_progress>`);
+    }
     if (configuredModel != null)
     {
       lines.push(`  <requested_model>${AgentUtils.escapeXmlText(configuredModel)}</requested_model>`);
@@ -796,11 +801,12 @@ ${triggerState}</runtime_protocol>
     let previousContextSignature = null;
     let previousModelCallEndedAt = null;
 
-    const maxIterations = 150;
+    const maxIterations = this.maxIterations;
 
     const taskState = {
       errorCountsByTool: new Map(),
       totalErrorCount: 0,
+      consecutiveSuccessCount: 0,
       stop: false,
       stopReason: null,
       stopToolName: null,
@@ -827,7 +833,8 @@ ${triggerState}</runtime_protocol>
       this.lastModelCallStats.set(streamKey, stats);
       try
       {
-        context = await this.getContext(streamId, null, agentInput);
+        const taskProgress = { current: iterationNumber, max: maxIterations, remaining: maxIterations - iterationNumber };
+        context = await this.getContext(streamId, null, agentInput, taskProgress);
         signal?.throwIfAborted();
         const tools = this.buildModelTools(undefined, streamId);
         const buildOptions = ({ systemPrompt: instructions, userPrompt: input }) => ({ ...modelOptions, instructions, input, tools });
@@ -839,7 +846,7 @@ ${triggerState}</runtime_protocol>
           const targetContextChars = Math.floor(targetSize * averageCharsPerToken);
           await this.eventManager.compressStream(agentInput.source, streamId, targetContextChars, buildOptions);
           signal?.throwIfAborted();
-          context = await this.getContext(streamId, null, agentInput);
+          context = await this.getContext(streamId, null, agentInput, taskProgress);
           options = buildOptions(context);
           contextSize = modelClient.getContextTokenSize(options);
         }
@@ -1215,6 +1222,7 @@ ${triggerState}</runtime_protocol>
 
       if (failed)
       {
+        taskState.consecutiveSuccessCount = 0;
         const toolErrorCount = (taskState.errorCountsByTool.get(toolName) ?? 0) + 1;
         taskState.errorCountsByTool.set(toolName, toolErrorCount);
         taskState.totalErrorCount++;
@@ -1239,12 +1247,30 @@ ${triggerState}</runtime_protocol>
       taskState.errorCountsByTool.delete(toolName);
     }
 
+    // Recover one old error per three consecutive successful tool calls.
+    // A mixed batch never masks its failure and resets the recovery progress.
+    const failedCallCount = toolResults.filter(({ result }) => result?.ok === false || result?.error).length;
+    if (failedCallCount === 0 && toolResults.length > 0 && !taskState.stop && taskState.totalErrorCount > 0)
+    {
+      taskState.consecutiveSuccessCount = (taskState.consecutiveSuccessCount ?? 0) + toolResults.length;
+      while (taskState.consecutiveSuccessCount >= this.errorRecoverySuccessCount && taskState.totalErrorCount > 0)
+      {
+        taskState.consecutiveSuccessCount -= this.errorRecoverySuccessCount;
+        taskState.totalErrorCount--;
+      }
+      if (taskState.totalErrorCount === 0) taskState.consecutiveSuccessCount = 0;
+    }
+    else if (failedCallCount > 0 || taskState.totalErrorCount === 0)
+    {
+      taskState.consecutiveSuccessCount = 0;
+    }
+
     results.push(...toolResults);
 
     return results;
   }
 
-  async getContext(streamId, streamEventsPrompt = null, agentInput = null)
+  async getContext(streamId, streamEventsPrompt = null, agentInput = null, taskProgress = null)
   {
     const input = agentInput ?? this.getInputByStreamId(streamId);
     for (const skill of this.skills.values())
@@ -1301,7 +1327,7 @@ ${triggerState}</runtime_protocol>
 
     const runtimeProtocolMessage = volatileMessage(AgentUtils.indentXmlPrompt(await this.buildEndContextPrompt(input.source, streamId)));
     const runtimeStateRole = this.runtimeStateMessageRole ?? this.volatileMessageRole;
-    const runtimeState = this.buildRuntimeStatePrompt(input, streamId, memorySections.long_term_index);
+    const runtimeState = this.buildRuntimeStatePrompt(input, streamId, memorySections.long_term_index, taskProgress);
     userPrompt.push(runtimeProtocolMessage, volatileMessage(runtimeState, runtimeStateRole));
 
     return {

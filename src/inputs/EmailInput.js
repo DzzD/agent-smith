@@ -12,6 +12,7 @@ export class EmailInput extends AgentInput
   #work;
   #cursor;
   #available = false;
+  #streamTopics = new Map();
 
   constructor({ emailClient })
   {
@@ -99,6 +100,26 @@ export class EmailInput extends AgentInput
     return await DbQueryAgentEmailEvents.findStreamId(agentUuid, message.mailboxId, candidates);
   }
 
+  async getStreamTopic(streamId)
+  {
+    const knownTopic = this.#streamTopics.get(streamId);
+    if (knownTopic) return knownTopic;
+
+    const events = await this.agent.eventManager.getEvents(this.source, streamId, { limit: 20 });
+    for (const event of events.toReversed())
+    {
+      const subject = event.metadata?.email?.subject
+        ?? (typeof event.data === 'string' ? /^Subject: ([^\n]*)/.exec(event.data)?.[1] : null);
+      if (typeof subject === 'string' && subject.trim())
+      {
+        const topic = subject.trim();
+        this.#streamTopics.set(streamId, topic);
+        return topic;
+      }
+    }
+    return null;
+  }
+
   async handleMessage(message, config)
   {
     const { from, fromName, autoSubmitted, text, subject, messageId, inReplyTo, timestamp } = message;
@@ -109,11 +130,12 @@ export class EmailInput extends AgentInput
 
     const streamId = await this.findParentStream(message) ?? randomUUID();
     const context = { agentInput: this, streamId };
+    this.#streamTopics.set(streamId, typeof subject === 'string' && subject.trim() ? subject.trim() : null);
     const attachments = await this.storeAttachments(message, context);
     const event = await this.pushEvent({ type: 'input_message', streamId, timestamp, senderId: from.toLowerCase(),
       senderName: config.contacts?.get(from.toLowerCase()) ?? fromName ?? from, dataType: 'text',
       messageId, parentMessageId: inReplyTo, data: `Subject: ${subject}\n\n${text}`.replaceAll('\0', ''), attachments,
-      metadata: { email: { mailboxId: message.mailboxId, mailRef: message.mailRef, messageId } } });
+      metadata: { email: { mailboxId: message.mailboxId, mailRef: message.mailRef, messageId, subject } } });
     if (event?.type === 'input_message') this.agent.onInput({ agentInput: this, streamId });
   }
 

@@ -157,8 +157,8 @@ test('Incoming Email keeps the known stream, stores attachments, and ignores rep
   await input.handleMessage(message, config);
   const [event] = push.mock.calls[0].arguments;
   assert.equal(event.streamId, 'thread');
-  assert.equal(event.metadata.email.messageId, '<new@example.test>');
-  assert.equal(event.attachments[0].name, 'report.txt');
+  assert.equal(event.metadata.email.messageId, '<new@example.test>');  assert.equal(event.metadata.email.subject, 'Subject');
+  assert.equal(await input.getStreamTopic('thread'), 'Subject');  assert.equal(event.attachments[0].name, 'report.txt');
   assert.equal(tempFileManager.appendBuffer.mock.calls[0].arguments[0].data.toString(), 'report');
   assert.deepEqual(input.agent.onInput.mock.calls[0].arguments[0], { agentInput: input, streamId: 'thread' });
   assert.match(new AgentEventManager({}).buildEventsPrompt([event])[0].content, /mailRef="imap-ref"/);

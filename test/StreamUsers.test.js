@@ -3,6 +3,7 @@ import test from 'node:test';
 import { MatrixInput } from '../src/inputs/MatrixInput.js';
 import { WebChatInput } from '../src/inputs/WebChatInput.js';
 import { WhatsAppInput } from '../src/inputs/WhatsAppInput.js';
+import { BrowserExtensionInput } from '../src/inputs/BrowserExtensionInput.js';
 import { BrowserExtensionSkill } from '../src/skills/ext/BrowserExtensionSkill.js';
 import { MatrixSkill } from '../src/skills/ext/MatrixSkill.js';
 import { WebChatSkill } from '../src/skills/ext/WebChatSkill.js';
@@ -11,6 +12,19 @@ import { WebChatClient } from '../src/net/client/WebChatClient.js';
 import { MatrixClient } from '../src/net/client/MatrixClient.js';
 
 const users = [{ userId: 'member-id', name: 'Member without messages' }];
+
+test('WhatsApp records a contact name as topic but not a bare phone number', async (t) =>
+{
+  const input = new WhatsAppInput({});
+  input.agent = { onInput() {} };
+  t.mock.method(input, 'pushEvent', async (event) => event);
+  const message = { type: 'text', from: '33123456789', senderName: 'Camille', messageId: 'one', text: 'Hello' };
+
+  await input.handleMessage(message);
+  assert.equal(await input.getStreamTopic(message.from), 'Camille');
+  await input.handleMessage({ ...message, senderName: message.from, messageId: 'two' });
+  assert.equal(await input.getStreamTopic(message.from), 'Camille');
+});
 
 test('stream inputs return participants without the current agent and preserve duplicate names', async () =>
 {
@@ -116,6 +130,20 @@ test('WebChat lists authorized streams with their descriptions as labels', async
   assert.deepEqual(await skill.execute('webchat_list_streams'), {
     streams: [{ streamId: 'team', label: 'Équipe' }, { streamId: 'direct', label: 'Camille' }, { streamId: 'empty', label: null }],
   });
+});
+
+test('stream inputs resolve their human-readable topic for the requested stream', async (t) =>
+{
+  const streams = [{ streamId: 'team', label: 'Orion & "Research"' }, { streamId: 'other', label: 'Other' }];
+  const webchat = new WebChatInput({ webChatClient: { listStreams: async () => streams } });
+  const matrix = new MatrixInput({ matrixClient: { listStreams: async () => streams } });
+  const browserExtension = new BrowserExtensionInput();
+  t.mock.method(browserExtension, 'listStreams', async () => streams);
+
+  assert.equal(await webchat.getStreamTopic('team'), 'Orion & "Research"');
+  assert.equal(await matrix.getStreamTopic('team'), 'Orion & "Research"');
+  assert.equal(await browserExtension.getStreamTopic('team'), 'Orion & "Research"');
+  assert.equal(await webchat.getStreamTopic('missing'), null);
 });
 
 test('WhatsApp lists only the current direct correspondent', async () =>

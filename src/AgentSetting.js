@@ -115,6 +115,8 @@ const agentDefaults = {
   memoryRecallMinimumScore: 0.45,
   maxErrorsPerTool: 10,
   maxErrorsPerTask: 15,
+  errorRecoverySuccessCount: 3,
+  maxIterations: 300,
   httpHost: '127.0.0.1',
   httpPort: 31749,
 };
@@ -266,6 +268,14 @@ export class AgentSetting
     if (!Number.isSafeInteger(state.maxContextSize) || state.maxContextSize <= 0)
     {
       throw new RangeError('maxContextSize must be a positive integer in tokens.');
+    }
+    for (const key of ['errorRecoverySuccessCount', 'maxIterations'])
+    {
+      state[key] = Number(state[key]);
+      if (!Number.isSafeInteger(state[key]) || state[key] <= 0)
+      {
+        throw new RangeError(`${key} must be a positive integer.`);
+      }
     }
     for (const key of ['readingToolMaxSize', 'inlineToolMaxSize', 'eventMaxSize'])
     {

@@ -164,7 +164,7 @@ test('Agent uses a separate memory client without logging memory prompts or resp
   const { messages, model } = JSON.parse(fetch.mock.calls[1].arguments[1].body);
   assert.equal(foreground.model, agent.openAIModel);
   assert.equal(model, 'memory-model');
-  assert.deepEqual(JSON.parse(messages.at(-1).content), { event });
+  assert.deepEqual(JSON.parse(messages.at(-1).content), { event: { ...event, topic: 'unknown topic' } });
   assert.equal(debug.mock.callCount(), logs.length);
 });
 

@@ -93,6 +93,12 @@ export class BrowserExtensionInput extends AgentInput
     return await this.#client.listStreams(streamId);
   }
 
+  async getStreamTopic(streamId)
+  {
+    const streams = await this.listStreams();
+    return streams.find((stream) => stream.streamId === streamId)?.label ?? null;
+  }
+
   async getStreamUsers(streamId)
   {
     return await this.#client.listStreamUsers(streamId);

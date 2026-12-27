@@ -12,6 +12,7 @@ export class WhatsAppInput extends AgentInput
     super({ source: 'whatsapp' });
     this.whatsAppClient = whatsAppClient;
     this.messageQueues = new Map();
+    this.streamTopics = new Map();
   }
 
   async start()
@@ -30,6 +31,24 @@ export class WhatsAppInput extends AgentInput
   async getStreamUsers(streamId)
   {
     return [{ userId: streamId }];
+  }
+
+  async getStreamTopic(streamId)
+  {
+    const knownTopic = this.streamTopics.get(streamId);
+    if (knownTopic) return knownTopic;
+
+    const events = await this.agent.eventManager.getEvents(this.source, streamId, { limit: 20 });
+    for (const event of events.toReversed())
+    {
+      const topic = typeof event.senderName === 'string' ? event.senderName.trim() : '';
+      if (topic && topic !== streamId)
+      {
+        this.streamTopics.set(streamId, topic);
+        return topic;
+      }
+    }
+    return null;
   }
 
   async onMessage(message)
@@ -90,6 +109,10 @@ export class WhatsAppInput extends AgentInput
     }
 
     const streamId = message.from;
+    if (typeof message.senderName === 'string' && message.senderName.trim() && message.senderName !== streamId)
+    {
+      this.streamTopics.set(streamId, message.senderName.trim());
+    }
 
     await this.pushEvent({
       type: 'input_message',

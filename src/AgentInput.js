@@ -174,4 +174,9 @@ export class AgentInput
     return null;
   }
 
+  async getStreamTopic(streamId)
+  {
+    return null;
+  }
+
 }

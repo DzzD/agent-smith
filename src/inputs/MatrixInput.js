@@ -57,6 +57,12 @@ export class MatrixInput extends AgentInput
     return users.filter(({ userId }) => userId !== ownUserId);
   }
 
+  async getStreamTopic(streamId)
+  {
+    const streams = await this.matrixClient.listStreams();
+    return streams.find((stream) => stream.streamId === streamId)?.label ?? null;
+  }
+
   async onMessage(message)
   {
     const roomId = message.roomId;
