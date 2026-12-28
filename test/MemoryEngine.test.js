@@ -171,7 +171,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   {
     searches.push(options);
     const descriptions = { Atlas: 'Atlas & <science>', Boreal: 'Boreal', Cedar: 'Cedar' };
-    const pertinence = { Atlas: 0.91, Boreal: 0.82, Cedar: 0.73 };
+    const pertinence = { Atlas: 0.47413034782610053, Boreal: 0.82, Cedar: 0.73 };
     yield { memoryUid: options.query, description: descriptions[options.query], score: 0.03, pertinence: pertinence[options.query] };
   });
   const engine = new MemoryEngine({
@@ -211,7 +211,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   assert.deepEqual(searches.map(({ query }) => query), ['Atlas']);
   assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
     embeddingModel: 'model', minimumScore: 0.45, limit: 5 });
-  assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas" pertinence="0.91">Atlas &amp; &lt;science&gt;/);
+  assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas" pertinence="0.474">Atlas &amp; &lt;science&gt;/);
   assert.equal(await memoryContext(webchat), undefined);
 
   inject('Continue');
@@ -277,11 +277,11 @@ test('recall cache keeps empty results, rotates FIFO, and invalidates without re
   await inject('fourth', 'Empty');
   assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty']);
   const oldBlock = engine.getRecallBlock('matrix', 'first');
-  assert.match(oldBlock, /uuid="Atlas" pertinence="0.8"/);
+  assert.match(oldBlock, /uuid="Atlas" pertinence="0.800"/);
   revision++;
   await inject('fifth', 'Boreal');
   assert.equal(engine.getRecallBlock('matrix', 'first'), oldBlock);
-  assert.match(engine.getRecallBlock('matrix', 'fifth'), /uuid="Boreal" pertinence="0.9">Version 1/);
+  assert.match(engine.getRecallBlock('matrix', 'fifth'), /uuid="Boreal" pertinence="0.900">Version 1/);
   assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty', 'Boreal']);
 });
 

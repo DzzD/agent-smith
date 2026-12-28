@@ -562,7 +562,7 @@ export class MemoryEngine
     const lines = [...state.references].map(([uuid, { description, pertinence }]) =>
     {
       const relevance = Number.isFinite(pertinence)
-        ? ` pertinence="${AgentUtils.escapeXmlAttribute(String(pertinence))}"` : '';
+        ? ` pertinence="${AgentUtils.escapeXmlAttribute(pertinence.toFixed(3))}"` : '';
       return `  <memory uuid="${AgentUtils.escapeXmlAttribute(uuid)}"${relevance}>${AgentUtils.escapeXmlText(description)}</memory>`;
     });
     for (let first = 0; first < lines.length; first++)
