@@ -146,7 +146,7 @@ export class MemorySkill extends AgentSkill
   get usage()
   {
     return `
-      Automatic recall provides suggestions for the current stream in <long_term_index>. Entries contain only a UUID and a description.
+      Automatic recall provides suggestions for the current stream in <long_term_index>. Entries contain a UUID, a description, and, when available, a pertinence attribute containing the semantic cosine similarity.
       When an indexed memory is relevant, prefer memory_get with its UUID over another search. It returns the complete content and file metadata.
 
       Use memory_remember to explicitly search for memories not already identified by UUID. Use hybrid mode when both meaning and keyword matches matter.

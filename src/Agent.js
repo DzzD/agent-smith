@@ -241,7 +241,7 @@ export class Agent
   - <long_term_index> contains automatically recalled memories related to the current conversation.
   - The memory engine automatically recalls long-term memories by association with recent conversation topics, people, and concepts.
   - The long-term index is specific to the current stream, but the underlying long-term memory is shared across all streams of this agent.
-  - Each index entry contains a memory UUID and a description, not the complete memory content.
+  - Each index entry contains a memory UUID, a description, and, when available, a pertinence attribute with its semantic similarity, not the complete memory content.
   - When a recalled memory is relevant, use memory_get with its UUID to retrieve its complete content and associated file metadata.
   - Use memory_remember to actively search for additional memories when needed.
   - Automatically recalled memories are suggestions and may not be relevant to the current request.
@@ -795,6 +795,57 @@ ${triggerState}</runtime_protocol>
     }
   }
 
+  isRateLimitError(error)
+  {
+    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
+    const message = typeof error?.message === 'string' ? error.message : String(error ?? '');
+    return status === 429
+      || /\b429\b[^\n]*(?:Too Many Requests|Rate limit exceeded)/i.test(message)
+      || /(?:Too Many Requests|Rate limit exceeded)[^\n]*\b429\b/i.test(message);
+  }
+
+  async waitForModelRetry(delayMs, signal)
+  {
+    signal?.throwIfAborted();
+    await new Promise((resolve, reject) =>
+    {
+      const onAbort = () =>
+      {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onAbort);
+        reject(signal.reason ?? new Error('Task aborted.'));
+      };
+      const timeout = setTimeout(() =>
+      {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, delayMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+    });
+  }
+
+  async generateModelResponse(modelClient, options, { signal, logLabel = '[Agent LLM]' } = {})
+  {
+    const retryDelaysMs = [5_000, 10_000, 20_000];
+    for (let attempt = 0; ; attempt++)
+    {
+      signal?.throwIfAborted();
+      try
+      {
+        return await modelClient.generate(options);
+      }
+      catch (error)
+      {
+        if (signal?.aborted) signal.throwIfAborted();
+        if (attempt >= retryDelaysMs.length || !this.isRateLimitError(error)) throw error;
+        const delayMs = retryDelaysMs[attempt];
+        console.warn(logLabel + ' rate limited | retry ' + (attempt + 1) + '/' + retryDelaysMs.length + ' in ' + delayMs / 1000 + 's');
+        await this.waitForModelRetry(delayMs, signal);
+      }
+    }
+  }
+
   async runTask({ agentInput, streamId, signal })
   {
     const streamKey = this.getStreamKey(agentInput, streamId);
@@ -899,7 +950,7 @@ ${triggerState}</runtime_protocol>
       try
       {
         signal?.throwIfAborted();
-        response = await modelClient.generate(options);
+        response = await this.generateModelResponse(modelClient, options, { signal, logLabel });
         previousModelCallEndedAt = performance.now();
         const durationMs = Math.round(previousModelCallEndedAt - callStartedAt);
         const rawModelCost = response?.cost;

@@ -73,16 +73,19 @@ export class AgentMemory extends CoreAgentMemory
 		const memories = new DbQueryAgentMemories('default', { mode, lightweight });
 		try
 		{
-			const params = mode === 'lexical' ? [query, agentUuid] : [JSON.stringify(embedding), agentUuid, embeddingModel, minimumScore];
+			const params = mode === 'lexical' ? [query, agentUuid] : [JSON.stringify(embedding), agentUuid, minimumScore];
 			if (mode === 'hybrid') params.push(query);
-			await memories.search(mode === 'semantic' ? '"score" >= $4' : null, params, { order: '"score" DESC, "memory_uuid"', limit });
+			await memories.search(mode === 'semantic' ? '"score" >= $3' : null, params, { order: '"score" DESC, "memory_uuid"', limit });
 
 			while (await memories.next())
 			{
 				const score = Number(memories.getFieldValue('score'));
+				const rawPertinence = memories.getFieldValue('pertinence');
+				const pertinence = rawPertinence == null ? null : Number(rawPertinence);
 				if (lightweight)
 				{
-					const reference = { memoryUid: memories.memory.uuid, description: memories.memory.description, score };
+					const reference = { memoryUid: memories.memory.uuid, description: memories.memory.description, score,
+						...(Number.isFinite(pertinence) ? { pertinence } : {}) };
 					if (includeVersion) reference.version = memories.getFieldValue('memory_version');
 					yield reference;
 					continue;

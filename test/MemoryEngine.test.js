@@ -73,7 +73,8 @@ test('consolidates only injected memories asynchronously and reserves overlappin
   assert.match(corrections[0], /include at least two memoryUids/);
   assert.deepEqual(inputs, [['notes'], ['Combined']]);
   assert.equal(replace.mock.callCount(), 1);
-  assert.match(engine.getRecallBlock('webchat', 'alpha'), /Combined/);
+  assert.ok(engine.getRecallBlock('webchat', 'alpha').includes('<memory uuid="combined">Combined</memory>'));
+  assert.doesNotMatch(engine.getRecallBlock('webchat', 'alpha'), /pertinence=/);
   assert.match(engine.getRecallBlock('webchat', 'beta'), /Combined/);
   assert.match(block, /First/);
 });
@@ -170,11 +171,12 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   {
     searches.push(options);
     const descriptions = { Atlas: 'Atlas & <science>', Boreal: 'Boreal', Cedar: 'Cedar' };
-    yield { memoryUid: options.query, description: descriptions[options.query], score: 0.03 };
+    const pertinence = { Atlas: 0.91, Boreal: 0.82, Cedar: 0.73 };
+    yield { memoryUid: options.query, description: descriptions[options.query], score: 0.03, pertinence: pertinence[options.query] };
   });
   const engine = new MemoryEngine({
     agentUuid: 'recall-agent', embeddingClient: { model: 'model', createEmbeddings: async () => ({ embeddings: [[1, 0]] }) },
-    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 160, recallMaxRecentMessages: 2,
+    estimateTokens: (content) => content.length, maxRetentionMs: 60000, maxTokens: 1000, recallMaxTokens: 200, recallMaxRecentMessages: 2,
     llm: { async generate({ messages, temperature, response_format: responseFormat, signal })
     {
       assert.equal(temperature, 0.25);
@@ -209,7 +211,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   assert.deepEqual(searches.map(({ query }) => query), ['Atlas']);
   assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
     embeddingModel: 'model', minimumScore: 0.45, limit: 5 });
-  assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas">Atlas &amp; &lt;science&gt;/);
+  assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas" pertinence="0.91">Atlas &amp; &lt;science&gt;/);
   assert.equal(await memoryContext(webchat), undefined);
 
   inject('Continue');
@@ -248,7 +250,7 @@ test('recall cache keeps empty results, rotates FIFO, and invalidates without re
   t.mock.method(AgentMemory, 'searchMemories', async function* ({ query })
   {
     searches.push(query);
-    if (query !== 'Empty') yield { memoryUid: query, description: `Version ${revision}`, score: 0.03 };
+    if (query !== 'Empty') yield { memoryUid: query, description: `Version ${revision}`, score: 0.03, pertinence: 0.8 + revision / 10 };
   });
   const engine = new MemoryEngine({
     agentUuid: 'recall-cache', embeddingClient: { model: 'model', createEmbeddings: async () => ({ embeddings: [[1, 0]] }) },
@@ -275,10 +277,11 @@ test('recall cache keeps empty results, rotates FIFO, and invalidates without re
   await inject('fourth', 'Empty');
   assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty']);
   const oldBlock = engine.getRecallBlock('matrix', 'first');
+  assert.match(oldBlock, /uuid="Atlas" pertinence="0.8"/);
   revision++;
   await inject('fifth', 'Boreal');
   assert.equal(engine.getRecallBlock('matrix', 'first'), oldBlock);
-  assert.match(engine.getRecallBlock('matrix', 'fifth'), /Version 1/);
+  assert.match(engine.getRecallBlock('matrix', 'fifth'), /uuid="Boreal" pertinence="0.9">Version 1/);
   assert.deepEqual(searches, ['Empty', 'Atlas', 'Boreal', 'Empty', 'Boreal']);
 });
 

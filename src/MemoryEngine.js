@@ -559,8 +559,12 @@ export class MemoryEngine
 
   #refreshRecallBlock(state)
   {
-    const lines = [...state.references].map(([uuid, { description }]) =>
-      `  <memory uuid="${AgentUtils.escapeXmlAttribute(uuid)}">${AgentUtils.escapeXmlText(description)}</memory>`);
+    const lines = [...state.references].map(([uuid, { description, pertinence }]) =>
+    {
+      const relevance = Number.isFinite(pertinence)
+        ? ` pertinence="${AgentUtils.escapeXmlAttribute(String(pertinence))}"` : '';
+      return `  <memory uuid="${AgentUtils.escapeXmlAttribute(uuid)}"${relevance}>${AgentUtils.escapeXmlText(description)}</memory>`;
+    });
     for (let first = 0; first < lines.length; first++)
     {
       const block = ['<long_term_memory_index>', ...lines.slice(first), '</long_term_memory_index>'].join('\n');

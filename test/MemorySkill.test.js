@@ -306,8 +306,9 @@ test('queues durable memories independently and retrieves their contents and fil
       limit: 5, mode: 'hybrid', lightweight: true };
     const recalled = [];
     for await (const result of AgentMemory.searchMemories(hybrid)) recalled.push(result);
-    assert.deepEqual(recalled.map(({ score, ...reference }) => reference), [{ memoryUid: atlas.memoryUid, description: atlas.description }]);
+    assert.deepEqual(recalled.map(({ score, pertinence, ...reference }) => reference), [{ memoryUid: atlas.memoryUid, description: atlas.description }]);
     assert.ok(Math.abs(recalled[0].score - 2 / 61) < 1e-10);
+    assert.equal(recalled[0].pertinence, 1);
     for await (const result of AgentMemory.searchMemories({ ...hybrid, query: 'unmatched', embedding: [-1, 0] }))
     {
       assert.fail(`Unexpected hybrid result: ${result.memoryUid}`);
