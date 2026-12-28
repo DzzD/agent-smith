@@ -68,14 +68,17 @@ export class AgentMemory extends CoreAgentMemory
 	}
 
 	static async *searchMemories({ agentUuid, query, embedding, embeddingModel, minimumScore, limit,
-		mode = query === undefined ? 'semantic' : 'lexical', lightweight = false, includeVersion = false })
+		mode = query === undefined ? 'semantic' : 'lexical', lightweight = false, includeVersion = false,
+		requireSemanticMinimum = false })
 	{
 		const memories = new DbQueryAgentMemories('default', { mode, lightweight });
 		try
 		{
 			const params = mode === 'lexical' ? [query, agentUuid] : [JSON.stringify(embedding), agentUuid, minimumScore];
 			if (mode === 'hybrid') params.push(query);
-			await memories.search(mode === 'semantic' ? '"score" >= $3' : null, params, { order: '"score" DESC, "memory_uuid"', limit });
+			const where = mode === 'semantic' ? '"score" >= $3'
+			: mode === 'hybrid' && requireSemanticMinimum ? '"pertinence" >= $3' : null;
+			await memories.search(where, params, { order: '"score" DESC, "memory_uuid"', limit });
 
 			while (await memories.next())
 			{

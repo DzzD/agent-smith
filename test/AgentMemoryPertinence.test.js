@@ -79,6 +79,25 @@ test('AgentMemory propagates finite pertinence and omits it for lexical-only res
   ]);
   assert.equal(connector.queries.length, 1);
   assert.match(connector.queries[0].sql, /ranked\.pertinence/);
+  assert.doesNotMatch(connector.queries[0].sql, /WHERE \"pertinence\"/);
+  assert.deepEqual(connector.queries[0].params, ['[1,0]', 'agent', 0.45, 'Atlas']);
+  assert.equal(connector.closed, true);
+});
+
+test('automatic recall can require the semantic minimum on final hybrid results', async (t) =>
+{
+  const connector = new FakeConnector([]);
+  t.mock.method(DbManager, 'getConnector', () => connector);
+
+  const results = [];
+  for await (const result of AgentMemory.searchMemories({
+    agentUuid: 'agent', query: 'Atlas', embedding: [1, 0], minimumScore: 0.45, limit: 5,
+    mode: 'hybrid', lightweight: true, requireSemanticMinimum: true,
+  })) results.push(result);
+
+  assert.deepEqual(results, []);
+  assert.equal(connector.queries.length, 1);
+  assert.match(connector.queries[0].sql, /WHERE \"pertinence\" >= \$3 ORDER BY \"score\" DESC, \"memory_uuid\" LIMIT 5/);
   assert.deepEqual(connector.queries[0].params, ['[1,0]', 'agent', 0.45, 'Atlas']);
   assert.equal(connector.closed, true);
 });

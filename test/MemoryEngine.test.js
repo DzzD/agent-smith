@@ -209,7 +209,7 @@ test('recall discards superseded work, reuses active keywords, and rotates only 
   await setImmediate();
   assert.deepEqual(recallInputs[1], { recentMessages: [{ author: 'Alice', content: 'Previous' }, { content: 'Atlas' }], activeKeywords: [] });
   assert.deepEqual(searches.map(({ query }) => query), ['Atlas']);
-  assert.deepEqual(searches[0], { mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
+  assert.deepEqual(searches[0], { mode: 'hybrid', requireSemanticMinimum: true, lightweight: true, includeVersion: true, agentUuid: 'recall-agent', query: 'Atlas', embedding: [1, 0],
     embeddingModel: 'model', minimumScore: 0.45, limit: 5 });
   assert.match(await memoryContext(matrix), /<memory>\n  <long_term_index scope="current_stream">\n    <memory uuid="Atlas" pertinence="0.474">Atlas &amp; &lt;science&gt;/);
   assert.equal(await memoryContext(webchat), undefined);

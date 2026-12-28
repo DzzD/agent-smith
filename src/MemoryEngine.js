@@ -542,7 +542,7 @@ export class MemoryEngine
     signal.throwIfAborted();
     const results = [];
     for await (const result of AgentMemory.searchMemories({
-      mode: 'hybrid', lightweight: true, includeVersion: true, agentUuid: this.agentUuid, query, embedding, embeddingModel: embeddingClient.model,
+      mode: 'hybrid', requireSemanticMinimum: true, lightweight: true, includeVersion: true, agentUuid: this.agentUuid, query, embedding, embeddingModel: embeddingClient.model,
       minimumScore: this.recallMinimumScore, limit: this.recallResultLimit,
     }))
     {
