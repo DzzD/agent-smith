@@ -104,9 +104,9 @@ export class AgentSmith extends Agent
     this.registerInput(calendarInput);
     this.registerSkill(new CalendarSkill({ calendarInput }));
 
-    const taskInput = new TaskInput();
-    this.registerInput(taskInput);
-    this.registerSkill(new TaskSkill({ taskInput }));
+    // const taskInput = new TaskInput();
+    // this.registerInput(taskInput);
+    // this.registerSkill(new TaskSkill({ taskInput }));
 
     this.registerSkill(new AgentScratchpadSkill());
     this.registerSkill(new TempFileManagerSkill());

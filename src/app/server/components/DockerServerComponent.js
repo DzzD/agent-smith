@@ -146,7 +146,7 @@ export class DockerServerComponent extends ServerComponent
       {
         client.socket.close(1000);
         finish(new Error('Command timed out.'));
-      }, 130_000);
+      }, 30_000);
       client.pending = { id, finish };
       client.socket.send(JSON.stringify({ type: 'execute', id, command }), error => { if (error) finish(error); });
     });
